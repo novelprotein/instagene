@@ -5,7 +5,7 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import kotlin.system.exitProcess
 
-/** Standalone entry point for the HTML5 web front-end (`./gradlew :app-web:runWeb`). */
+/** Standalone entry point for the HTML5 web front-end (`python scripts/run.py web`). */
 fun main(argv: Array<String>) {
     val args = argv.toList()
     if (args.contains("--help") || args.contains("-h")) {

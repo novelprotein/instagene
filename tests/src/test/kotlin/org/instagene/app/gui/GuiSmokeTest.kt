@@ -152,6 +152,7 @@ class GuiSmokeTest {
             try {
                 content.openSequence(Seq(name = "analysis-label-test", bases = "GAATTCGAATTC"))
                 content.analysisPanel.selectTool("Enzymes")
+                assertEquals("Enzyme Reports", content.analysisPanel.selectedTool())
                 assertTrue(descendants(content.analysisPanel, JLabel::class.java).any {
                     it.text.startsWith("Analysis target: whole sequence (12 bp)")
                 })
@@ -692,10 +693,10 @@ class GuiSmokeTest {
             val panels = submenu(menu, "Panels")
             listOf(
                 "Info", "Map", "Sequence", "Features", "Primers", "Library",
-                "Analysis", "History", "Enzyme",
+                "Analysis", "History", "Restriction Digest",
             ).forEach { assertTrue(menuItem(panels, it).isEnabled) }
-            menuItem(panels, "Enzyme").doClick()
-            assertEquals("Enzyme", selected)
+            menuItem(panels, "Restriction Digest").doClick()
+            assertEquals("Restriction Digest", selected)
         }
     }
 
@@ -855,7 +856,8 @@ class GuiSmokeTest {
             val content = InstaGeneContent(null, prefs = Prefs())
             try {
                 content.openSequence(Seq(name = "digest", bases = "AAAGAATTCCCGAATTCTTT"))
-                content.toolTabs.selectedIndex = content.toolTabs.indexOfTab("Enzyme")
+                content.commandPaletteCommands().single { it.id == "panel.enzyme" }.action()
+                assertEquals("Restriction Digest", content.analysisPanel.selectedTool())
                 content.digestPanel.selectEnzymes(listOf(Enzymes.require("EcoRI")))
                 val fragment = content.digestPanel.selectedFragmentInTable() ?: fail("Expected a selected fragment")
 
@@ -914,7 +916,7 @@ class GuiSmokeTest {
             val content = InstaGeneContent(null)
             val titles = (0 until content.toolTabs.tabCount).map { content.toolTabs.getTitleAt(it) }
             assertEquals(
-                listOf("Info", "Map", "Sequence", "Features", "Primers", "Library", "Analysis", "History", "Enzyme"),
+                listOf("Info", "Map", "Sequence", "Features", "Library", "Analysis", "History"),
                 titles,
             )
 
@@ -980,18 +982,14 @@ class GuiSmokeTest {
             val doc = SeqDocument(Seq(bases = "ACGTACGT", name = "old", description = "d"))
             val panel = InfoPanel(doc)
             assertEquals("old", panel.nameField.text)
-            assertEquals("dna", panel.kindLabel.text)
-            assertEquals("linear", panel.topologyLabel.text)
-            assertEquals("double", panel.strandednessLabel.text)
+            assertEquals(SeqKind.DNA, panel.typeCombo.selectedItem)
+            assertEquals(Topology.LINEAR, panel.topologyCombo.selectedItem)
+            assertEquals(doc.seq.molecule.strandedness, panel.strandednessCombo.selectedItem)
             assertEquals("8 bp", panel.lengthLabel.text)
             assertEquals("0", panel.featuresLabel.text)
             assertEquals("0", panel.primersLabel.text)
             assertEquals("0", panel.historyLabel.text)
-            assertTrue(panel.identityLabel.text.startsWith("cdseguid-"))
-            assertTrue(panel.identityLabel.text.contains("computed"))
-
-            panel.applyIdentityButton.doClick()
-            assertTrue(panel.identityLabel.text.contains("stored"))
+            assertTrue(panel.identityValue.text.startsWith("ldseguid "))
 
             panel.renameTo("renamed")
             assertEquals("renamed", doc.seq.name)

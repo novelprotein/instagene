@@ -2,9 +2,12 @@
 
 import org.instagene.app.gui.document.SeqDocument
 import org.instagene.app.gui.menu.FileMenu
+import org.instagene.app.gui.tool.info.InfoPanel
 import org.instagene.core.enzyme.Enzymes
+import org.instagene.core.io.SeqIO
 import org.instagene.core.sequence.Feature
 import org.instagene.core.sequence.Seq
+import org.instagene.core.sequence.SequenceIdentity
 import org.instagene.core.sequence.Topology
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
@@ -242,5 +245,32 @@ class FileMenuTest {
             original.features.map { it.copy(qualifiers = mapOf("label" to listOf(it.name))) },
             reloaded.seq.features,
         )
+    }
+
+    @Test
+    fun fileSaveFlushesTheActiveNameAndLeavesNewerEditsDirty() {
+        val file = Files.createTempFile("info-save", ".gb").toFile()
+        try {
+            val doc = SeqDocument(Seq(name = "old", bases = "TATGCCAA"), file)
+            var completed = false
+            SwingUtilities.invokeAndWait {
+                val panel = InfoPanel(doc)
+                val menu = FileMenu(null, doc, onTitleChanged = { completed = true }, commitSequenceEditors = panel::commitPendingEdits)
+                panel.nameField.text = "Name entered just before save"
+                menu.saveFile()
+                doc.mutate("later edit") { it.withTopology(Topology.CIRCULAR) }
+            }
+            assertTrue(awaitEdt { completed && doc.isDirty })
+            val written = SeqIO.read(file)
+            assertEquals("Name entered just before save", written.name)
+            assertEquals(Topology.LINEAR, written.topology)
+            assertEquals("ldseguid=p88RYs41n0NTej4htM1fJAWI1ME", written.metadata[SequenceIdentity.SEGUID_KEY])
+            SwingUtilities.invokeAndWait {
+                assertTrue(doc.undo())
+                assertFalse(doc.isDirty)
+            }
+        } finally {
+            file.delete()
+        }
     }
 }

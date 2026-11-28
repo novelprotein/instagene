@@ -1,6 +1,8 @@
 ﻿package org.instagene.app.gui
 
 import org.instagene.app.gui.menu.ViewMenu
+import org.instagene.app.gui.prefs.AnalysisDefaults
+import org.instagene.app.gui.prefs.Prefs
 import org.instagene.core.project.ProjectLayout
 import org.instagene.core.project.SeqProject
 import org.instagene.core.sequence.Seq
@@ -189,6 +191,41 @@ class DocumentTabsTest {
         onEdt { content.openFileInTab(file) }
         assertEquals(1, content.docTabs.tabCount, "re-opening an open file must reuse its tab, not create another")
         assertSame(tab, content.activeDoc)
+    }
+
+    @Test
+    fun originalToolPositionsRestoreAndRoundTripAfterMovingThePanels() = onEdt {
+        val prefs = Prefs().apply {
+            update { it.copy(activeTab = 8, analysisDefaults = AnalysisDefaults(lastTool = "Enzymes")) }
+        }
+        val content = InstaGeneContent(prefs = prefs)
+        try {
+            assertEquals("Analysis", content.toolTabs.getTitleAt(content.toolTabs.selectedIndex))
+            assertEquals("Restriction Digest", content.analysisPanel.selectedTool())
+            content.analysisPanel.selectTool("Primers")
+            assertEquals(4, prefs.value.activeTab)
+            content.analysisPanel.selectTool("Enzymes")
+            assertEquals("Enzyme Reports", content.analysisPanel.selectedTool())
+            assertEquals(6, prefs.value.activeTab)
+            for ((position, tab, analysisTool) in listOf(
+                Triple(4, "Analysis", "Primers"),
+                Triple(5, "Library", null),
+                Triple(7, "History", null),
+                Triple(8, "Analysis", "Restriction Digest"),
+            )) {
+                val root = Files.createTempDirectory("tool-layout").toFile()
+                SeqProject.create(root).apply {
+                    setLayout(ProjectLayout(activeToolTab = position))
+                    save()
+                }
+                content.openProjectAt(root)
+                assertEquals(tab, content.toolTabs.getTitleAt(content.toolTabs.selectedIndex))
+                if (analysisTool != null) assertEquals(analysisTool, content.analysisPanel.selectedTool())
+                assertEquals(position, SeqProject.open(root).manifest.layout.activeToolTab)
+            }
+        } finally {
+            content.dispose()
+        }
     }
 
     @Test

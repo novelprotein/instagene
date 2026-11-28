@@ -13,9 +13,9 @@ import kotlin.test.assertTrue
  * Opt-in micro-benchmark for the digest hot paths.
  *
  * Skipped unless the `instagene.perf` system property is set, so it never runs
- * in CI or the normal `./gradlew build` gate:
+ * in CI or the normal `python scripts/check-build.py` gate:
  *
- *     ./gradlew :tests:test --tests '*PerformanceBenchmarkTest' -Dinstagene.perf=true
+ *     python scripts/gradle.py :tests:test --tests '*PerformanceBenchmarkTest' -Dinstagene.perf=true
  *
  * It times the restriction-site scans over a synthetic genome and prints the
  * numbers, then asserts generous upper bounds so a serious regression (an

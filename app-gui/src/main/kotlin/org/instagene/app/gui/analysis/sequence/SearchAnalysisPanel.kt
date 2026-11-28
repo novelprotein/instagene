@@ -7,6 +7,7 @@ import org.instagene.core.analysis.AdvancedSearch
 import org.instagene.core.analysis.SearchMode
 import org.instagene.core.analysis.SearchRequest
 import org.instagene.core.analysis.SequenceMatch
+import org.instagene.core.sequence.SeqKind
 import java.awt.BorderLayout
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -14,7 +15,7 @@ import javax.swing.*
 import javax.swing.table.DefaultTableModel
 
 internal class SearchAnalysisPanel(private val onReveal: (Int, Int) -> Unit) : BoundAnalysisPanel() {
-    private val pattern = JTextField(18)
+    private val pattern = JTextField(18).apply { name = "analysisSearchPattern" }
     private val mode = JComboBox(arrayOf("DNA / degenerate", "Literal", "Amino acid"))
     private val bothStrands = JCheckBox("Both strands", true)
     private val caseSensitive = JCheckBox("Case-sensitive")
@@ -43,6 +44,12 @@ internal class SearchAnalysisPanel(private val onReveal: (Int, Int) -> Unit) : B
         add(controls, BorderLayout.NORTH)
         add(JScrollPane(table), BorderLayout.CENTER)
         add(status, BorderLayout.SOUTH)
+    }
+
+    fun usePattern(text: String) {
+        mode.selectedIndex = if (doc.seq.kind == SeqKind.PROTEIN) 1 else 0
+        pattern.text = text
+        pattern.caretPosition = 0
     }
 
     private fun execute() {

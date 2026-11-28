@@ -20,6 +20,11 @@ dependencies {
     implementation(libs.jfreechart)
 }
 
+val applicationLogo = layout.projectDirectory.file("src/native-package/icons/logo.png")
+tasks.processResources {
+    from(applicationLogo) { into("org/instagene/app/gui/icons") }
+}
+
 tasks.register<JavaExec>("runGui") {
     group = "application"
     description = "Runs the Swing desktop front-end directly."
@@ -107,6 +112,7 @@ val verifyStandaloneJar = tasks.register("verifyStandaloneJar") {
                 "kotlin/jvm/internal/Intrinsics.class",
                 "kotlinx/serialization/json/Json.class",
                 "com/formdev/flatlaf/FlatLightLaf.class",
+                "org/instagene/app/gui/icons/logo.png",
             ).forEach { entry ->
                 check(jar.getJarEntry(entry) != null) { "Standalone GUI jar is missing $entry" }
             }
@@ -164,8 +170,8 @@ fun macCompatibleJpackageVersion(version: String): String {
 }
 
 val nativeAssociationDirectory = layout.projectDirectory.dir("src/native-package/associations")
-val windowsIcon = layout.projectDirectory.file("src/native-package/icons/instagene.ico")
-val linuxIcon = layout.projectDirectory.file("src/native-package/icons/instagene.png")
+val windowsIcon = layout.buildDirectory.file("native-package/instagene.ico")
+val linuxIcon = applicationLogo
 val generatedMacIcon = layout.buildDirectory.file("native-package/instagene.icns")
 val nativeAssociationManifest = rootProject.layout.projectDirectory.file(
     "engine/src/main/resources/org/instagene/core/io/native-file-associations.tsv"
@@ -177,6 +183,7 @@ val generateMacIcon = tasks.register<GenerateMacIconTask>("generateMacIcon") {
     description = "Generates the multi-resolution macOS ICNS application icon."
     sourceIcon.set(linuxIcon)
     outputIcon.set(generatedMacIcon)
+    outputWindowsIcon.set(windowsIcon)
 }
 
 val verifyNativeFileAssociations = tasks.register<VerifyNativeFileAssociationsTask>("verifyNativeFileAssociations") {
@@ -184,6 +191,26 @@ val verifyNativeFileAssociations = tasks.register<VerifyNativeFileAssociationsTa
     description = "Verifies native file associations match the runtime association manifest."
     manifestFile.set(nativeAssociationManifest)
     packageFiles.from(nativeAssociationDirectory.asFileTree)
+}
+
+val associationIcon = when {
+    osIs("windows").get() -> windowsIcon
+    osIs("mac").get() -> generatedMacIcon
+    else -> providers.provider { linuxIcon }
+}
+val prepareNativeFileAssociations = tasks.register<Sync>("prepareNativeFileAssociations") {
+    description = "Adds the canonical platform icon to native file association metadata."
+    dependsOn(verifyNativeFileAssociations, generateMacIcon)
+    inputs.file(associationIcon)
+    val iconPath = associationIcon.get().asFile.absolutePath.replace('\\', '/')
+    into(layout.buildDirectory.dir("native-package/associations"))
+    from(nativeAssociationDirectory) {
+        filter { line: String ->
+            if (line.startsWith("description=")) {
+                "$line\nicon=$iconPath"
+            } else line
+        }
+    }
 }
 
 fun JPackageTask.configureInstaGenePackage() {
@@ -213,7 +240,7 @@ tasks.jpackage {
     destination = layout.buildDirectory.dir(jpackageDest)
     type = jpackageType.map { ImageType.valueOf(it) }
 
-    // Low-friction installs: shortcuts on supported native platforms, no icons.
+    // Shortcuts use icons derived exclusively from the canonical logo.png.
     // jpackage rejects OS-specific options when the package type is not the
     // matching native type (e.g. --linux-shortcut with --type app-image), so
     // each OS group is only applied for its package types (or the native
@@ -254,7 +281,8 @@ tasks.jpackage {
     // jpackage accepts associations only for installable packages, not app
     // images. An app-image remains portable and association-neutral.
     if (jpackageType.get() != "APP_IMAGE") {
-        fileAssociations.from(nativeAssociationDirectory.asFileTree)
+        dependsOn(prepareNativeFileAssociations)
+        fileAssociations.from(prepareNativeFileAssociations.map { fileTree(it.destinationDir) })
     }
 
     windows {
@@ -282,7 +310,9 @@ tasks.jpackage {
 // `instagene`. jpackage only generates a launcher whose name matches the app
 // (InstaGene), so the wrapper is injected after packaging.
 val linuxLauncherScript = layout.projectDirectory.file("src/dist/linux/instagene")
-val linuxDebRepackScript = layout.projectDirectory.file("src/dist/linux/repack-deb")
+val linuxDebRepackScript = rootProject.layout.projectDirectory.file("scripts/repack-deb.py")
+val automationPython = providers.environmentVariable("INSTAGENE_PYTHON")
+    .orElse(if (System.getProperty("os.name").lowercase().contains("win")) "python" else "python3")
 
 // APP_IMAGE: drop the wrapper into the app image root, next to bin/InstaGene.
 // The script resolves its own directory and execs bin/InstaGene, so users can
@@ -322,6 +352,7 @@ val repackDebWithLauncher = tasks.register<Exec>("repackDebWithLauncher") {
     outputs.dir(repackDirectory)
     outputs.upToDateWhen { false }
     commandLine(
+        automationPython.get(),
         linuxDebRepackScript.asFile.absolutePath,
         packageDirectory.get().asFile.absolutePath,
         linuxLauncherScript.asFile.absolutePath,

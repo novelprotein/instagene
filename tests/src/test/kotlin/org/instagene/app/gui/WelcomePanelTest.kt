@@ -1,14 +1,24 @@
 ﻿package org.instagene.app.gui
 
 import org.instagene.app.gui.prefs.Prefs
+import org.instagene.app.gui.theme.ThemeManager
 import org.instagene.app.gui.welcome.WelcomeExample
 import org.instagene.app.gui.welcome.WelcomePanel
 import org.instagene.core.project.SeqProject
+import org.instagene.core.Version
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.awt.Component
+import java.awt.Container
 import java.io.File
 import java.nio.file.Files
 import javax.swing.SwingUtilities
+import javax.swing.ImageIcon
+import javax.swing.JLabel
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -41,6 +51,36 @@ class WelcomePanelTest {
             Thread.sleep(10)
         }
         return condition()
+    }
+
+    private fun labelsIn(component: Component): Sequence<JLabel> = sequence {
+        if (component is JLabel) yield(component)
+        if (component is Container) {
+            component.components.forEach { yieldAll(labelsIn(it)) }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["FlatLightLaf", "FlatDarculaLaf"])
+    fun welcomeHeadingDisplaysTheSharedLogoInEachTheme(theme: String) {
+        onEdt {
+            val previousTheme = ThemeManager.current()
+            try {
+                assertTrue(ThemeManager.apply(theme), "Could not apply $theme")
+                val panel = WelcomePanel(Prefs(), onOpenFile = {}, onOpenProject = {}, onNewDocument = {})
+                val heading = labelsIn(panel).single { it.text == "InstaGene ${Version.VERSION}" }
+                val icon = assertIs<ImageIcon>(heading.icon)
+                val type = Class.forName("org.instagene.app.gui.ApplicationIcons")
+                val instance = type.getField("INSTANCE").get(null)
+                val brandingIcon = type.getMethod("getBrandingIcon").invoke(instance)
+                assertSame(brandingIcon, icon, "The welcome heading must use the shared application logo")
+                assertEquals(64, icon.iconWidth)
+                assertEquals(64, icon.iconHeight)
+                assertTrue(heading.isVisible)
+            } finally {
+                assertTrue(ThemeManager.apply(previousTheme), "Could not restore $previousTheme")
+            }
+        }
     }
 
     @Test

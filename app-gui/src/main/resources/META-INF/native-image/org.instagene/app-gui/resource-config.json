@@ -1,6 +1,7 @@
 {
   "resources": {
     "includes": [
+      {"pattern": "org/instagene/app/gui/icons/logo\\.png"},
       {"pattern": ".*\\.properties$"},
       {"pattern": ".*\\.css$"},
       {"pattern": ".*FlatLaf.*"},

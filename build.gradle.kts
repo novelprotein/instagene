@@ -15,7 +15,7 @@ tasks.register("run") {
     group = "application"
     description =
         "Runs a single InstaGene front-end selected by the 'platform' property " +
-            "(cli|gui|web; default gui). Example: ./gradlew run -Pplatform=cli"
+            "(cli|gui|web; default gui). Example: python scripts/gradle.py run -Pplatform=cli"
     val platform = providers.gradleProperty("platform").orElse("gui").get()
     require(frontends.containsKey(platform)) {
         "Unknown platform '$platform'. Choose one of: ${frontends.keys.sorted().joinToString()}"
@@ -69,7 +69,7 @@ gradle.projectsEvaluated {
     println("verifySeparation: dependency rules OK (engine library, front-ends, :tests)")
 }
 
-// Source-level and jar-level scans, wired into `check` so `./gradlew check`
+// Source-level and jar-level scans, wired into `check` so `python scripts/gradle.py check`
 // (and therefore CI) runs them on every build.
 // The action body deliberately references only its `task` parameter (never the
 // build script object), which is what makes it serializable for the config cache.

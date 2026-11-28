@@ -1,10 +1,12 @@
 package org.instagene.app.gui.menu
 
+import org.instagene.app.gui.ApplicationIcons
 import org.instagene.core.Version
+import java.awt.Component
 import java.awt.event.KeyEvent
 import javax.swing.*
 
-class HelpMenu {
+class HelpMenu(private val owner: Component? = null) {
 
     fun create(): JMenu {
         return JMenu("Help").apply {
@@ -45,7 +47,7 @@ class HelpMenu {
                 wrapStyleWord = true
                 caretPosition = 0
             }
-            JOptionPane.showMessageDialog(null, JScrollPane(guide), "Feature annotation guide", JOptionPane.INFORMATION_MESSAGE)
+            JOptionPane.showMessageDialog(owner, JScrollPane(guide), "Feature annotation guide", JOptionPane.INFORMATION_MESSAGE)
         }
     }
 
@@ -53,10 +55,11 @@ class HelpMenu {
         return JMenuItem("About InstaGene").apply {
             addActionListener {
                 JOptionPane.showMessageDialog(
-                    null,
+                    owner,
                     "InstaGene ${Version.VERSION}\n\nA gene editing tool.\n\nBuilt with Kotlin and Swing.",
                     "About InstaGene",
-                    JOptionPane.INFORMATION_MESSAGE
+                    JOptionPane.INFORMATION_MESSAGE,
+                    ApplicationIcons.brandingIcon,
                 )
             }
         }

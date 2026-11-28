@@ -10,6 +10,10 @@ import org.instagene.app.gui.tool.feature.FeatureLabelChoice
 import org.instagene.app.gui.tool.feature.FeatureLabelMode
 import org.instagene.app.gui.tool.feature.FeatureLabelOptions
 import org.instagene.app.gui.tool.sequence.packLanes
+import org.instagene.app.gui.tool.sequence.SequenceContextAction
+import org.instagene.app.gui.tool.sequence.SequenceContextTarget
+import org.instagene.app.gui.tool.sequence.addSequenceContextActions
+import org.instagene.core.enzyme.CutSite
 import org.instagene.core.sequence.*
 import java.awt.*
 import java.awt.event.MouseAdapter
@@ -18,6 +22,7 @@ import java.awt.event.MouseMotionAdapter
 import java.awt.geom.Arc2D
 import java.awt.geom.Area
 import java.awt.geom.Ellipse2D
+import java.awt.geom.Path2D
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
@@ -64,6 +69,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
 
     /** Called when the user clicks a feature or cut site, so the editor can follow. */
     var onSelect: ((Int, Int) -> Unit)? = null
+    internal var onContextAction: ((SequenceContextTarget, SequenceContextAction) -> Unit)? = null
 
     /** Exposed for tests: reflects the sequence's actual topology. */
     val circularCheckbox: JCheckBox = JCheckBox("Circular").apply {
@@ -82,7 +88,9 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
     val mapFontSize = JSpinner(javax.swing.SpinnerNumberModel(14, 9, 24, 1)).apply {
         toolTipText = "Map text font size"
     }
-    val featureLabelMode = JComboBox(FeatureLabelOptions.choices(initial.seq.features).toTypedArray()).apply {
+    private var featureChoicesSequence = initial.seq
+    private var cachedFeatureChoices = FeatureLabelOptions.choices(initial.seq.features)
+    val featureLabelMode = JComboBox(cachedFeatureChoices.toTypedArray()).apply {
         toolTipText = "Choose which annotations receive labels"
         renderer = object : DefaultListCellRenderer() {
             override fun getListCellRendererComponent(
@@ -168,9 +176,21 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         val cutSiteCount: Int,
     )
 
-    private data class CircularTextCacheKey(
-        val map: StaticMapCacheKey, val viewport: Rectangle, val frameHeight: Int, val labels: Boolean,
+    private data class CircularLayoutSettings(
+        val frameWidth: Int,
+        val frameHeight: Int,
+        val zoomPercent: Int,
+        val choice: FeatureLabelChoice,
+        val labels: Boolean,
+        val sites: Boolean,
+        val key: Boolean,
+        val metadata: Boolean,
+        val fontSize: Int,
+        val title: String,
+        val laneSpacing: Int,
     )
+
+    private data class CircularTextCacheKey(val height: Int, val viewport: Rectangle)
 
     private var baseCanvasWidth = 380
     private var baseCanvasHeight = 380
@@ -288,7 +308,12 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
             verticalScrollBarPolicy = JScrollPane.VERTICAL_SCROLLBAR_NEVER
         }, BorderLayout.NORTH)
-        showFeatureLabels.addActionListener { mapCanvas.clearLabelVisuals(); layoutMapViewport(); mapCanvas.repaint() }
+        showFeatureLabels.addActionListener {
+            mapCanvas.clearLabelVisuals()
+            if (doc.seq.isCircular) mapCanvas.invalidateStaticMapCache()
+            layoutMapViewport()
+            mapCanvas.repaint()
+        }
         featureLabelMode.addActionListener { mapCanvas.clearLabelVisuals(); mapCanvas.invalidateStaticMapCache(); layoutMapViewport(); mapCanvas.repaint() }
         showRestrictionSites.addActionListener { mapCanvas.invalidateStaticMapCache(); layoutMapViewport(); mapCanvas.repaint() }
         showFeatureKey.addActionListener { mapCanvas.invalidateStaticMapCache(); layoutMapViewport(); mapCanvas.repaint() }
@@ -496,8 +521,10 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         }
         if (docListener == null) {
             val listener = SeqDocument.Listener { _, reason ->
-                mapCanvas.clearLabelVisuals()
-                if (reason == SeqDocument.Reason.SEQUENCE || reason == SeqDocument.Reason.ENZYMES) mapCanvas.invalidateStaticMapCache()
+                if (reason == SeqDocument.Reason.SEQUENCE || reason == SeqDocument.Reason.ENZYMES) {
+                    mapCanvas.clearLabelVisuals()
+                    mapCanvas.invalidateStaticMapCache()
+                }
                 mapCanvas.repaint()
                 if (reason == SeqDocument.Reason.SEQUENCE) {
                     syncTopologyControl()
@@ -617,7 +644,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         val cx = width / 2
         val cy = height / 2
         val radius = min(width, height) / 3
-        val availableChoices = FeatureLabelOptions.choices(seq.features)
+        val availableChoices = featureLabelChoices()
         val choice = options.featureType?.let { FeatureLabelChoice("type:$it", it, FeatureLabelMode.ALL, it) }
             ?: availableChoices.firstOrNull { it.id == options.featureLabelModeId }
             ?: selectedFeatureLabelChoice()
@@ -670,18 +697,17 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         val titleFont = Font(Font.SANS_SERIF, Font.BOLD, (size * 15.0 / 11).roundToInt().coerceAtLeast(8))
         val plan = circularTextLayout(width, height, height, font, titleFont, font, options = options)
         val seq = doc.seq
-        val lanes = HashMap<Feature, Int>()
-        packLanes(seq.features, lanes)
         val choice = options.featureType?.let { FeatureLabelChoice("type:$it", it, FeatureLabelMode.ALL, it) }
-            ?: FeatureLabelOptions.choices(seq.features).firstOrNull { it.id == options.featureLabelModeId }
+            ?: featureLabelChoices().firstOrNull { it.id == options.featureLabelModeId }
             ?: selectedFeatureLabelChoice()
+        val lanes = mapCanvas.featureLanes()
         val features = seq.features.filter { FeatureLabelOptions.include(it, choice) }
         val arcs = features.joinToString("\n") { feature ->
             val ring = plan.radius - 24 - (lanes[feature] ?: 0) * options.featureLaneSpacing
             val start = feature.start.toDouble() / seq.length.coerceAtLeast(1) * 360 - 90
             val end = feature.end.toDouble() / seq.length.coerceAtLeast(1) * 360 - 90
             val path = svgArc(plan.center.x, plan.center.y, ring, start, end)
-            "<path d=\"$path\" fill=\"none\" stroke=\"#ffffff\" stroke-width=\"14\" stroke-linecap=\"round\"/><path d=\"$path\" fill=\"none\" stroke=\"${svgColor(feature, seq.features.indexOf(feature))}\" stroke-width=\"11\" stroke-linecap=\"round\"/>"
+            "<path d=\"$path\" fill=\"none\" stroke=\"#ffffff\" stroke-width=\"14\" stroke-linecap=\"round\"/><path d=\"$path\" fill=\"none\" stroke=\"${svgColor(feature, mapCanvas.featureIndex(feature))}\" stroke-width=\"11\" stroke-linecap=\"round\"/>"
         }
         val lines = plan.texts.mapNotNull { item ->
             item.anchor?.let { anchor ->
@@ -699,7 +725,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             val box = if (item.kind == CircularMapLayout.Kind.FEATURE || item.kind == CircularMapLayout.Kind.SITE)
                 "<rect x=\"${item.bounds.x}\" y=\"${item.bounds.y}\" width=\"${item.bounds.width}\" height=\"${item.bounds.height}\" rx=\"5\" fill=\"#ffffff\" stroke=\"#c6cfd9\"/>" else ""
             val swatch = if (item.kind == CircularMapLayout.Kind.KEY)
-                "<rect x=\"${item.x - 14}\" y=\"${item.baseline - item.metrics.ascent + 3}\" width=\"8\" height=\"8\" fill=\"${svgColor(item.feature!!, seq.features.indexOf(item.feature))}\"/>" else ""
+                "<rect x=\"${item.x - 14}\" y=\"${item.baseline - item.metrics.ascent + 3}\" width=\"8\" height=\"8\" fill=\"${svgColor(item.feature!!, mapCanvas.featureIndex(item.feature))}\"/>" else ""
             val color = when (item.kind) {
                 CircularMapLayout.Kind.ORIGIN, CircularMapLayout.Kind.SITE -> "#c0392b"
                 CircularMapLayout.Kind.METADATA, CircularMapLayout.Kind.COORDINATE -> "#69727d"
@@ -823,7 +849,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
 
     private fun refreshFeatureLabelChoices() {
         val previous = selectedFeatureLabelChoice().id
-        val choices = FeatureLabelOptions.choices(doc.seq.features)
+        val choices = featureLabelChoices()
         featureLabelMode.model = DefaultComboBoxModel(choices.toTypedArray())
         featureLabelMode.selectedItem = choices.firstOrNull { it.id == previous } ?: choices.firstOrNull()
     }
@@ -853,15 +879,13 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
     ): CircularMapLayout.Plan {
         val seq = doc.seq
         val choice = options?.featureType?.let { FeatureLabelChoice("type:$it", it, FeatureLabelMode.ALL, it) }
-            ?: options?.let { selection -> FeatureLabelOptions.choices(seq.features).firstOrNull { it.id == selection.featureLabelModeId } }
+            ?: options?.let { selection -> featureLabelChoices().firstOrNull { it.id == selection.featureLabelModeId } }
             ?: activeFeatureLabelChoice()
-        val lanes = HashMap<Feature, Int>()
-        packLanes(seq.features, lanes)
-        val features = seq.features.filter { FeatureLabelOptions.include(it, choice) }
+        val features = mapCanvas.circularFeatureInputs(choice)
         val sites = if (options?.showRestrictionSites ?: showRestrictionSites.isSelected)
             doc.cutSites.map { CircularMapLayout.SiteInput(it.topCut, "${it.enzyme.name} ${it.topCut + 1}") } else emptyList()
         return CircularMapLayout.create(width, height, frameHeight, seq.length,
-            features.map { CircularMapLayout.FeatureInput(it, FeatureLabelOptions.text(it), lanes[it] ?: 0) }, sites,
+            features, sites,
             if (options?.showTitle ?: mapTitleVisible()) options?.title?.takeIf { it.isNotBlank() } ?: mapTitle() else null,
             if (options?.showMetadata ?: mapMetadataVisible()) listOf("${seq.length} bp ${seq.kind.name.lowercase()} circular",
                 "GC ${"%.1f".format(gcPct)}%", "${seq.features.size} features · ${doc.cutSites.size} sites") else emptyList(),
@@ -872,14 +896,22 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             compactCaption = options == null && !renderingExport && zoomFactor > 1.0)
     }
 
+    private fun featureLabelChoices(): List<FeatureLabelChoice> {
+        if (featureChoicesSequence !== doc.seq) {
+            cachedFeatureChoices = FeatureLabelOptions.choices(doc.seq.features)
+            featureChoicesSequence = doc.seq
+        }
+        return cachedFeatureChoices
+    }
+
     private fun selectedFeatureLabelChoice(): FeatureLabelChoice =
         featureLabelMode.selectedItem as? FeatureLabelChoice
-            ?: FeatureLabelOptions.choices(doc.seq.features).first()
+            ?: featureLabelChoices().first()
 
     private fun activeFeatureLabelChoice(): FeatureLabelChoice {
+        val choices = featureLabelChoices()
         val id = exportFeatureChoiceId ?: selectedFeatureLabelChoice().id
-        return FeatureLabelOptions.choices(doc.seq.features).firstOrNull { it.id == id }
-            ?: FeatureLabelOptions.choices(doc.seq.features).first()
+        return choices.firstOrNull { it.id == id } ?: choices.first()
     }
 
     private fun showExportDialog() {
@@ -890,7 +922,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         val includeMetadata = JCheckBox("Metadata", showMetadata.isSelected)
         val includeLabels = JCheckBox("Feature labels", showFeatureLabels.isSelected)
         val includeSites = JCheckBox("Restriction sites", showRestrictionSites.isSelected)
-        val choice = JComboBox(FeatureLabelOptions.choices(doc.seq.features).toTypedArray())
+        val choice = JComboBox(featureLabelChoices().toTypedArray())
         choice.selectedItem = selectedFeatureLabelChoice()
         val font = JSpinner(javax.swing.SpinnerNumberModel(selectedMapFontSize(), 9, 32, 1))
         val preset = JComboBox(MapPreset.entries.toTypedArray())
@@ -993,9 +1025,14 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         private var centerY = 0
         private var backboneRadius = 0
         private var circularLayout: CircularMapLayout.Plan? = null
+        private var circularSettings: CircularLayoutSettings? = null
+        private var circularSettingsSequence: Seq? = null
+        private var circularSettingsCutSites: List<CutSite>? = null
+        private var measuredCircularLayout: CircularMapLayout.Plan? = null
         private var circularTextCacheKey: CircularTextCacheKey? = null
-        private var circularTextCacheSequence: Seq? = null
         private var circularTextCache: CircularMapLayout.Plan? = null
+        private var leaderMaskPlan: CircularMapLayout.Plan? = null
+        private var leaderMask: Area? = null
         fun circularLayoutForTest(): CircularMapLayout.Plan? = circularLayout
         fun restoreCircularLayout(plan: CircularMapLayout.Plan?) {
             circularLayout = plan
@@ -1009,16 +1046,16 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             if (mapFeatureKeyVisible()) visibleFeatures().size else 0, baseCanvasWidth, getFontMetrics(labelFont))
         private var linearAxisY = 0
         private var linearLaneHeight = 16
-        private val ringOf = HashMap<Feature, Int>()
-        private var ringCount = 0
         private val laneOf = HashMap<Feature, Int>()
+        private val featureIndices = HashMap<Feature, Int>()
         private var laneCount = 0
         private var layeredSequence: Any? = null
         private var gcSequence: Any? = null
         private var cachedGcPercent = 0.0
         private var visibleFeaturesSequence: Any? = null
-        private var visibleFeaturesMode: String? = null
+        private var visibleFeaturesChoice: FeatureLabelChoice? = null
         private var cachedVisibleFeatures: List<Feature> = emptyList()
+        private var cachedCircularFeatureInputs: List<CircularMapLayout.FeatureInput>? = null
         private val labelHitRegions = ArrayList<LabelHitRegion>()
         private val arcHitRegions = ArrayList<ArcHitRegion>()
         private val featureLabelHitRegions = LinkedHashMap<String, Rectangle>()
@@ -1162,6 +1199,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         fun refreshTheme() {
             background = Palette.BACKGROUND
             clearLabelVisuals()
+            circularSettings = null
             invalidateStaticMapCache()
             revalidate()
             repaint()
@@ -1249,11 +1287,9 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             featureLabelAlphas.clear()
             featureLabelStripeColors.clear()
             circularLayout = null
-            circularTextCacheKey = null
         }
 
         fun invalidateStaticMapCache() {
-            circularTextCacheKey = null
             staticMapImage = null
             staticMapCacheKey = null
             staticMapSequence = null
@@ -1265,7 +1301,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         fun staticMapRenderCountForTest(): Int = staticMapRenderCount
 
         fun ensureStaticMapImageSizeForTest(deviceScaleX: Double = 1.0, deviceScaleY: Double = 1.0): Dimension {
-            val image = staticMapImage(deviceScaleX, deviceScaleY)
+            val image = staticMapImage(deviceScaleX, deviceScaleY) ?: return Dimension()
             return Dimension(image.width, image.height)
         }
 
@@ -1273,42 +1309,49 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             val hit = labelHitRegions
                 .filter { it.bounds.contains(e.x, e.y) }
                 .minWithOrNull(compareBy({ it.priority }, { it.bounds.width * it.bounds.height }))
-            val feature = hit?.feature ?: featureArcAt(e.x, e.y) ?: positionAt(e)?.let { position ->
+            val featureHit = hit?.feature ?: featureArcAt(e.x, e.y)
+            val feature = featureHit ?: positionAt(e)?.let { position ->
                 doc.seq.features.firstOrNull { position in it.start until it.end }
             }
             val position = positionAt(e)
-            JPopupMenu().apply {
+            val source = doc
+            val sequence = source.seq
+            fun current() = doc === source && doc.seq === sequence
+            val menu = JPopupMenu().apply {
                 if (feature != null) {
                     add(ContextMenus.item("Select Feature Bases", "Select this feature in the sequence and map.") {
+                        if (!current()) return@item
                         onSelect?.invoke(feature.start, feature.end.coerceAtMost(doc.seq.length))
                         focusFeatureInViewport(feature)
                     })
                     add(ContextMenus.item("Copy Feature Bases", "Copy the sequence covered by this feature.") {
-                        ContextMenus.copyToClipboard(doc.seq.sub(feature.start, feature.end.coerceAtMost(doc.seq.length)))
+                        if (current()) ContextMenus.copyToClipboard(sequence.sub(feature.start, feature.end.coerceAtMost(sequence.length)))
                     })
                     add(ContextMenus.item("Copy Feature Name", "Copy this feature's displayed name.") {
-                        ContextMenus.copyToClipboard(featureLabel(feature))
+                        if (current()) ContextMenus.copyToClipboard(featureLabel(feature))
                     })
                     addSeparator()
                 } else if (position != null) {
                     add(ContextMenus.item("Select Base Here", "Select the base under the pointer.") {
-                        onSelect?.invoke(position, (position + 1).coerceAtMost(doc.seq.length))
+                        if (current()) onSelect?.invoke(position, (position + 1).coerceAtMost(sequence.length))
                     })
                     addSeparator()
                 }
                 add(ContextMenus.item("Select All Bases", "Select the entire sequence.", doc.seq.length > 0) {
-                    onSelect?.invoke(0, doc.seq.length)
+                    if (current()) onSelect?.invoke(0, sequence.length)
                 })
                 add(ContextMenus.item("Copy Selected Bases", "Copy the current base selection.", doc.hasSelection) {
-                    ContextMenus.copyToClipboard(doc.selectedBases)
+                    if (current()) ContextMenus.copyToClipboard(doc.selectedBases)
                 })
                 add(ContextMenus.item("Copy Entire Sequence", "Copy the complete sequence.", doc.seq.length > 0) {
-                    ContextMenus.copyToClipboard(doc.seq.bases)
+                    if (current()) ContextMenus.copyToClipboard(sequence.bases)
                 })
                 add(ContextMenus.item("Clear Base Selection", "Clear the current base selection.", doc.hasSelection) {
-                    doc.moveCaret(doc.caret)
+                    if (current()) doc.moveCaret(doc.caret)
                 })
-            }.show(this, e.x, e.y)
+                addSequenceContextActions(doc, featureHit, onAction = onContextAction)
+            }
+            if (isShowing) menu.show(this, e.x, e.y) else componentPopupMenu = menu
         }
 
         fun advanceLabelAnimation() {
@@ -1400,14 +1443,23 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                 val deviceScaleX = hypot(transform.scaleX, transform.shearY).coerceAtLeast(0.1)
                 val deviceScaleY = hypot(transform.scaleY, transform.shearX).coerceAtLeast(0.1)
                 val staticMap = staticMapImage(deviceScaleX, deviceScaleY)
-                restoreStaticHitRegions()
+                if (staticMap == null) {
+                    val clipped = g2.create() as Graphics2D
+                    try {
+                        paintStaticMap(clipped)
+                    } finally {
+                        clipped.dispose()
+                    }
+                } else {
+                    restoreStaticHitRegions()
+                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+                    g2.drawImage(staticMap, 0, 0, width, height, null)
+                }
                 featureLabelHitRegions.clear()
                 featureLabelVisualBounds.clear()
                 featureLabelAlphas.clear()
                 featureLabelStripeColors.clear()
                 labelPaintGeneration++
-                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
-                g2.drawImage(staticMap, 0, 0, width, height, null)
                 val overlay = g2.create() as Graphics2D
                 applyMapTransform(overlay)
                 renderingDynamicOverlay = true
@@ -1444,7 +1496,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             arcHitRegions += staticArcHitRegions
         }
 
-        private fun staticMapImage(deviceScaleX: Double = 1.0, deviceScaleY: Double = 1.0): BufferedImage {
+        private fun staticMapImage(deviceScaleX: Double = 1.0, deviceScaleY: Double = 1.0): BufferedImage? {
             val key = currentStaticMapCacheKey(deviceScaleX, deviceScaleY)
             val cached = staticMapImage
             if (cached != null && staticMapCacheKey == key && staticMapSequence === doc.seq && staticMapCutSites === doc.cutSites) {
@@ -1453,6 +1505,10 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
 
             val imageWidth = (width * deviceScaleX).roundToInt().coerceAtLeast(1)
             val imageHeight = (height * deviceScaleY).roundToInt().coerceAtLeast(1)
+            if (imageWidth.toLong() * imageHeight > 64L * 1024 * 1024 / Int.SIZE_BYTES) {
+                if (cached != null) invalidateStaticMapCache()
+                return null
+            }
             val image = BufferedImage(imageWidth, imageHeight, BufferedImage.TYPE_INT_ARGB)
             val graphics = image.createGraphics()
             try {
@@ -1461,14 +1517,8 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                 graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
                 graphics.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
                 graphics.scale(deviceScaleX, deviceScaleY)
-                applyMapTransform(graphics)
-                clearInteractiveHitRegions()
-                centerX = logicalWidth / 2
-                centerY = logicalHeight / 2
-                renderingStaticLayer = true
-                if (doc.seq.isCircular) paintCircular(graphics) else paintLinear(graphics)
+                paintStaticMap(graphics)
             } finally {
-                renderingStaticLayer = false
                 graphics.dispose()
             }
             staticLabelHitRegions.clear()
@@ -1481,6 +1531,19 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             staticMapCutSites = doc.cutSites
             staticMapRenderCount++
             return image
+        }
+
+        private fun paintStaticMap(graphics: Graphics2D) {
+            applyMapTransform(graphics)
+            clearInteractiveHitRegions()
+            centerX = logicalWidth / 2
+            centerY = logicalHeight / 2
+            renderingStaticLayer = true
+            try {
+                if (doc.seq.isCircular) paintCircular(graphics) else paintLinear(graphics)
+            } finally {
+                renderingStaticLayer = false
+            }
         }
 
         private fun currentStaticMapCacheKey(deviceScaleX: Double = 1.0, deviceScaleY: Double = 1.0): StaticMapCacheKey {
@@ -1510,23 +1573,58 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         /** Greedy interval packing so overlapping features get their own ring. */
         private fun assignLayers() {
             if (layeredSequence === doc.seq) return
-            ringOf.clear()
-            laneOf.clear()
-            ringCount = packLanes(doc.seq.features, ringOf)
             laneCount = packLanes(doc.seq.features, laneOf)
+            featureIndices.clear()
+            doc.seq.features.forEachIndexed { index, feature -> featureIndices.putIfAbsent(feature, index) }
             layeredSequence = doc.seq
         }
 
-        private fun visibleFeatures(): List<Feature> {
-            val choice = activeFeatureLabelChoice()
-            if (visibleFeaturesSequence !== doc.seq || visibleFeaturesMode != choice.id) {
+        fun featureLanes(): Map<Feature, Int> {
+            assignLayers()
+            return laneOf
+        }
+
+        fun featureIndex(feature: Feature): Int {
+            assignLayers()
+            return featureIndices[feature] ?: -1
+        }
+
+        private fun visibleFeatures(choice: FeatureLabelChoice = activeFeatureLabelChoice()): List<Feature> {
+            if (visibleFeaturesSequence !== doc.seq || visibleFeaturesChoice != choice) {
                 cachedVisibleFeatures = doc.seq.features.filter { FeatureLabelOptions.include(it, choice) }
+                cachedCircularFeatureInputs = null
                 visibleFeaturesSequence = doc.seq
-                visibleFeaturesMode = choice.id
+                visibleFeaturesChoice = choice
             }
             return cachedVisibleFeatures
         }
 
+        fun circularFeatureInputs(choice: FeatureLabelChoice): List<CircularMapLayout.FeatureInput> {
+            val lanes = featureLanes()
+            val features = visibleFeatures(choice)
+            return cachedCircularFeatureInputs ?: features.map {
+                CircularMapLayout.FeatureInput(it, FeatureLabelOptions.text(it), lanes[it] ?: 0)
+            }.also { cachedCircularFeatureInputs = it }
+        }
+
+        private fun refreshCircularSettings() {
+            val settings = CircularLayoutSettings(
+                baseCanvasWidth, baseCircularCanvasHeight, zoomPercent, activeFeatureLabelChoice(),
+                showFeatureLabels.isSelected, showRestrictionSites.isSelected, mapFeatureKeyVisible(),
+                mapMetadataVisible(), selectedMapFontSize(), mapTitle(), exportFeatureLaneSpacing ?: 15,
+            )
+            if (settings == circularSettings && circularSettingsSequence === doc.seq &&
+                circularSettingsCutSites === doc.cutSites
+            ) return
+            circularSettings = settings
+            circularSettingsSequence = doc.seq
+            circularSettingsCutSites = doc.cutSites
+            measuredCircularLayout = null
+            circularTextCacheKey = null
+            circularTextCache = null
+            leaderMaskPlan = null
+            leaderMask = null
+        }
 
         private fun paintCircular(g2: Graphics2D) {
             val seq = doc.seq
@@ -1542,15 +1640,24 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
 
             val frameWidth = if (renderingExport) logicalWidth else baseCanvasWidth
             val frameHeight = if (renderingExport) logicalHeight else baseCircularCanvasHeight
-            val textKey = CircularTextCacheKey(currentStaticMapCacheKey(), labelViewport(), frameHeight, showFeatureLabels.isSelected)
-            val plan = if (!renderingExport && circularTextCacheKey == textKey && circularTextCacheSequence === seq) {
-                circularTextCache!!
-            } else circularTextLayout(frameWidth, logicalHeight, frameHeight, labelFont, titleFont, subtitleFont,
-                textKey.viewport, gcPct).also {
-                if (!renderingExport) {
-                    circularTextCache = it
+            val viewport = labelViewport()
+            fun layout() = circularTextLayout(
+                frameWidth, logicalHeight, frameHeight, labelFont, titleFont, subtitleFont, viewport, gcPct,
+            )
+            val plan = if (renderingExport) layout() else {
+                refreshCircularSettings()
+                val textKey = CircularTextCacheKey(logicalHeight, viewport)
+                if (circularTextCacheKey == textKey) {
+                    checkNotNull(circularTextCache)
+                } else {
+                    // The height probe lays out text against the entire canvas.
+                    val current = measuredCircularLayout?.takeIf {
+                        logicalHeight == it.mapHeight + (it.keyBounds?.height ?: 0) &&
+                            viewport == Rectangle(0, 0, frameWidth, logicalHeight)
+                    } ?: layout()
+                    circularTextCache = current
                     circularTextCacheKey = textKey
-                    circularTextCacheSequence = seq
+                    current
                 }
             }
             circularLayout = plan
@@ -1623,35 +1730,34 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                 }
             }
 
-            // Feature arcs, one packed ring per lane so overlaps stay readable.
-            g2.font = labelFont
-            visibleFeatures().forEachIndexed { index, f ->
-                val ring = r - 24 - (ringOf[f] ?: 0) * (exportFeatureLaneSpacing ?: 15)
-                val color = featureColor(f, index)
-                val startAngle = 90.0 - f.start * 360.0 / seq.length
-                val extent = -(f.length * 360.0 / seq.length)
-                val arc = Arc2D.Double(
-                    (centerX - ring).toDouble(), (centerY - ring).toDouble(),
-                    (ring * 2).toDouble(), (ring * 2).toDouble(),
-                    startAngle, extent, Arc2D.OPEN,
-                )
-                if (!renderingDynamicOverlay) {
+            if (!renderingDynamicOverlay) {
+                // Feature arcs, one packed ring per lane so overlaps stay readable.
+                g2.font = labelFont
+                val outline = BasicStroke(14f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                val fill = BasicStroke(11f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                visibleFeatures().forEachIndexed { index, feature ->
+                    val ring = r - 24 - (laneOf[feature] ?: 0) * (exportFeatureLaneSpacing ?: 15)
+                    arcHitRegions += ArcHitRegion(feature, ring)
+                    val drawingRadius = abs(ring) + 12
+                    if (!g2.hitClip(centerX - drawingRadius, centerY - drawingRadius, drawingRadius * 2, drawingRadius * 2)) {
+                        return@forEachIndexed
+                    }
+                    val arc = Arc2D.Double(
+                        (centerX - ring).toDouble(), (centerY - ring).toDouble(),
+                        (ring * 2).toDouble(), (ring * 2).toDouble(),
+                        90.0 - feature.start * 360.0 / seq.length, -(feature.length * 360.0 / seq.length), Arc2D.OPEN,
+                    )
                     g2.color = Palette.FEATURE_OUTLINE
-                    g2.stroke = BasicStroke(14f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                    g2.stroke = outline
                     g2.draw(arc)
-                    g2.color = color
-                    g2.stroke = BasicStroke(11f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                    g2.color = featureColor(feature, index)
+                    g2.stroke = fill
                     g2.draw(arc)
-                    arcHitRegions += ArcHitRegion(f, ring)
                     // Arrowhead showing the direction of transcription.
-                    val headAt = if (f.strand == Strand.FORWARD) f.end else f.start
-                    drawArrowHead(g2, angleOf(headAt), ring, f.strand)
+                    val headAt = if (feature.strand == Strand.FORWARD) feature.end else feature.start
+                    drawArrowHead(g2, angleOf(headAt), ring, feature.strand)
                 }
 
-
-            }
-
-            if (!renderingDynamicOverlay) {
                 if (showRestrictionSites.isSelected) for (site in doc.cutSites) {
                     val angle = angleOf(site.topCut)
                     g2.color = Palette.CUT_MARK
@@ -1664,28 +1770,46 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         }
 
         private fun drawCircularText(g: Graphics2D, plan: CircularMapLayout.Plan, featuresOnly: Boolean) {
+            val leaders = lazy(LazyThreadSafetyMode.NONE) {
+                (g.create() as Graphics2D).apply {
+                    clip(circularLeaderMask(plan))
+                    color = Palette.MAP_GUIDE
+                    stroke = BasicStroke(1f)
+                }
+            }
+            try {
+                drawCircularText(g, plan, featuresOnly) { leaders.value }
+            } finally {
+                if (leaders.isInitialized()) leaders.value.dispose()
+            }
+        }
+
+        private inline fun drawCircularText(
+            g: Graphics2D, plan: CircularMapLayout.Plan, featuresOnly: Boolean, leaderGraphics: () -> Graphics2D,
+        ) {
             val viewport = labelViewport()
             for (item in plan.texts) {
                 if ((item.kind == CircularMapLayout.Kind.FEATURE) != featuresOnly) continue
                 g.font = item.metrics.font
                 val feature = item.feature
                 if (item.kind == CircularMapLayout.Kind.FEATURE && feature != null) {
-                    val color = featureColor(feature, doc.seq.features.indexOf(feature))
+                    val color = featureColor(feature, featureIndex(feature))
                     val edgeX = if (item.anchor != null && item.anchor.x > item.bounds.centerX) item.bounds.x + item.bounds.width else item.bounds.x
                     val previous = labelVisuals[featureLabelKey(feature, item.text)]
-                    val path = previous?.let { textBounds(item.metrics, item.text, it.x.roundToInt(), it.baseline.roundToInt()).union(item.bounds) }
-                    val safeAnimation = path == null || plan.texts.none { it !== item && path.intersects(it.bounds) }
+                    val safeAnimation = previous == null || (previous.x.roundToInt() == item.x &&
+                        previous.baseline.roundToInt() == item.baseline) || !plan.overlapsOtherText(
+                        item, textBounds(item.metrics, item.text, previous.x.roundToInt(), previous.baseline.roundToInt()).union(item.bounds),
+                    )
                     drawFeatureLabel(g, feature, item.text, item.x, item.baseline, item.bounds,
                         if (item.anchor == null) null else color, edgeFadeAlpha(item.bounds, viewport),
                         item.anchor?.x, item.anchor?.y, if (item.anchor == null) null else edgeX,
                         if (item.anchor == null) null else item.bounds.y + item.bounds.height / 2,
-                        animate = safeAnimation, color = color)
+                        animate = safeAnimation, color = color,
+                        leaderGraphics = item.anchor?.let { leaderGraphics() })
                 } else {
                     if (item.anchor != null) {
-                        g.color = Palette.MAP_GUIDE
-                        g.stroke = BasicStroke(1f)
                         val edgeX = if (item.anchor.x > item.bounds.centerX) item.bounds.x + item.bounds.width else item.bounds.x
-                        drawCircularLeader(g, item.anchor.x, item.anchor.y, edgeX, item.bounds.y + item.bounds.height / 2)
+                        leaderGraphics().drawLine(item.anchor.x, item.anchor.y, edgeX, item.bounds.y + item.bounds.height / 2)
                     }
                     when (item.kind) {
                         CircularMapLayout.Kind.SITE -> {
@@ -1693,7 +1817,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                             item.position?.let { addPositionHit(item.bounds, it) }
                         }
                         CircularMapLayout.Kind.KEY -> {
-                            g.color = featureColor(feature!!, doc.seq.features.indexOf(feature))
+                            g.color = featureColor(feature!!, featureIndex(feature))
                             g.fillRect(item.x - 14, item.baseline - item.metrics.ascent + 3, 8, 8)
                             g.color = Palette.TEXT
                             g.drawString(item.text, item.x, item.baseline)
@@ -1712,21 +1836,25 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             }
         }
 
-        private fun drawCircularLeader(g: Graphics2D, x1: Int, y1: Int, x2: Int, y2: Int) {
-            val line = g.create() as Graphics2D
-            try {
-                val area = Area(Rectangle(0, 0, logicalWidth, logicalHeight))
-                circularLayout?.texts?.forEach { item ->
-                    area.subtract(Area(Rectangle(item.bounds).apply { grow(3, 3) }))
-                }
-                line.clip(area)
-                line.drawLine(x1, y1, x2, y2)
-            } finally { line.dispose() }
+        private fun circularLeaderMask(plan: CircularMapLayout.Plan): Area {
+            if (leaderMaskPlan === plan) return checkNotNull(leaderMask)
+            // Nonzero winding treats intersecting padded rectangles as a single exclusion.
+            val exclusions = Path2D.Double()
+            for (item in plan.texts) {
+                exclusions.append(Rectangle(item.bounds).apply { grow(3, 3) }, false)
+            }
+            val mask = Area(Rectangle(0, 0, logicalWidth, logicalHeight))
+            mask.subtract(Area(exclusions))
+            leaderMaskPlan = plan
+            leaderMask = mask
+            return mask
         }
 
         /** Measures the vertical room needed by crowded circular callouts. */
         fun requiredCircularCanvasHeight(): Int {
             if (doc.seq.length == 0 || !doc.seq.isCircular) return 380
+            refreshCircularSettings()
+            measuredCircularLayout?.let { return it.mapHeight + (it.keyBounds?.height ?: 0) }
             val fm = getFontMetrics(labelFont)
             val features = visibleFeatures()
             val footer = CircularMapLayout.keyHeight(if (mapFeatureKeyVisible()) features.size else 0, baseCanvasWidth, fm)
@@ -1739,7 +1867,9 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             val gc = if (gcSequence === doc.seq) cachedGcPercent else SeqOps.gcContent(doc.seq).also { gcSequence = doc.seq; cachedGcPercent = it }
             repeat(8) {
                 try {
-                    circularTextLayout(baseCanvasWidth, height, baseCircularCanvasHeight, labelFont, titleFont, subtitleFont, gcPct = gc)
+                    measuredCircularLayout = circularTextLayout(
+                        baseCanvasWidth, height, baseCircularCanvasHeight, labelFont, titleFont, subtitleFont, gcPct = gc,
+                    )
                     return height
                 } catch (error: IllegalArgumentException) {
                     if (error.message != CircularMapLayout.TOO_SMALL) throw error
@@ -2177,6 +2307,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             leaderEndY: Int? = null,
             animate: Boolean = true,
             color: Color? = null,
+            leaderGraphics: Graphics2D? = null,
         ) {
             val fm = g2.getFontMetrics(labelFont)
             val key = featureLabelKey(feature, text)
@@ -2225,11 +2356,13 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                     leaderEndY >= targetBounds.y + targetBounds.height -> drawBounds.y + drawBounds.height
                     else -> drawBounds.y + drawBounds.height / 2
                 }
-                withAlpha(g2, drawAlpha) {
-                    g2.color = Palette.MAP_GUIDE
-                    g2.stroke = BasicStroke(1f)
-                    if (doc.seq.isCircular) drawCircularLeader(g2, leaderStartX, leaderStartY, currentEndX, currentEndY)
-                    else g2.drawLine(leaderStartX, leaderStartY, currentEndX, currentEndY)
+                val line = leaderGraphics ?: g2
+                if (leaderGraphics == null) {
+                    line.color = Palette.MAP_GUIDE
+                    line.stroke = BasicStroke(1f)
+                }
+                withAlpha(line, drawAlpha) {
+                    line.drawLine(leaderStartX, leaderStartY, currentEndX, currentEndY)
                 }
             }
             drawLabelBox(g2, text, drawX, drawBaseline, drawBounds, stripe, drawAlpha)
@@ -2421,7 +2554,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                 val dy = centerY - py
                 val dist = sqrt(dx * dx + dy * dy)
                 val outer = backboneRadius + 18.0
-                val inner = (backboneRadius - 24 - ringCount * 15 - 8).coerceAtLeast(0)
+                val inner = (backboneRadius - 24 - laneCount * 15 - 8).coerceAtLeast(0)
                 if (dist > outer || dist < inner) return null
                 var angle = PI / 2 - atan2(dy, dx)
                 if (angle < 0) angle += 2 * PI
@@ -2470,7 +2603,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
 
         private fun circularFeatureScreenPoint(feature: Feature): Pair<Int, Int> {
             val ring = arcHitRegions.firstOrNull { it.feature == feature }?.ring
-                ?: (backboneRadius - 24 - (ringOf[feature] ?: 0) * (exportFeatureLaneSpacing ?: 15))
+                ?: (backboneRadius - 24 - (laneOf[feature] ?: 0) * (exportFeatureLaneSpacing ?: 15))
             val angle = angleOf((feature.start + feature.length / 2).coerceIn(0, doc.seq.length - 1))
             return logicalToScreen(pointX(angle, ring), pointY(angle, ring))
         }

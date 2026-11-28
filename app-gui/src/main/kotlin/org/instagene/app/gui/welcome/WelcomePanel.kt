@@ -1,4 +1,5 @@
 package org.instagene.app.gui.welcome
+import org.instagene.app.gui.ApplicationIcons
 import org.instagene.app.gui.prefs.Prefs
 import org.instagene.app.gui.theme.Palette
 import org.instagene.app.gui.theme.ThemeRefreshable
@@ -84,6 +85,8 @@ class WelcomePanel(
             isOpaque = false
             add(Box.createVerticalGlue())
             add(JLabel("InstaGene ${Version.VERSION}").apply {
+                icon = ApplicationIcons.brandingIcon
+                iconTextGap = 12
                 font = Font(Font.SANS_SERIF, Font.BOLD, 26)
                 alignmentX = CENTER_ALIGNMENT
             })

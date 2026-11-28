@@ -8,10 +8,10 @@ conditions; they are not a promise of fixed performance on every machine.
 
 ```bash
 # Run engine and desktop-viewport benchmarks with the built-in test sequence
-./gradlew :app-cli:bench :app-gui:desktopBench
+python scripts/gradle.py :app-cli:bench :app-gui:desktopBench
 
 # Run with your own sequence
-./gradlew :app-cli:bench :app-gui:desktopBench -Pinput=sequence.fa
+python scripts/gradle.py :app-cli:bench :app-gui:desktopBench -Pinput=sequence.fa
 ```
 
 The CLI benchmark command uses the bundled sample sequence unless an input is
@@ -55,7 +55,7 @@ genome regressions. For an intentional allocation/heap observation run across
 large FASTA, GenBank, and SCF trace batches, use the opt-in profile test:
 
 ```bash
-./gradlew :tests:test --tests '*MemoryProfileTest' \
+python scripts/gradle.py :tests:test --tests '*MemoryProfileTest' \
   -Dinstagene.memoryProfile=true -Dinstagene.heap=2g
 ```
 

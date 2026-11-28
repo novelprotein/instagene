@@ -9,6 +9,8 @@ import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import javax.imageio.ImageIO
 
 /** Builds a PNG-backed multi-resolution ICNS file without requiring macOS-only tooling. */
@@ -19,10 +21,43 @@ abstract class GenerateMacIconTask : DefaultTask() {
     @get:OutputFile
     abstract val outputIcon: RegularFileProperty
 
+    @get:OutputFile
+    abstract val outputWindowsIcon: RegularFileProperty
+
     @TaskAction
     fun generate() {
-        val source = ImageIO.read(sourceIcon.get().asFile)
-            ?: error("Unable to read application icon: ${sourceIcon.get().asFile}")
+        val sourceFile = sourceIcon.get().asFile
+        val sourceBytes = sourceFile.readBytes()
+        val source = ImageIO.read(sourceBytes.inputStream())
+            ?: error("Unable to read application icon: $sourceFile")
+        require(source.width == 512 && source.height == 512) { "The canonical logo must be 512x512" }
+        fun pngAt(size: Int): ByteArray {
+            if (size == source.width) return sourceBytes
+            val image = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+            val graphics = image.createGraphics()
+            try {
+                graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+                graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+                graphics.drawImage(source, 0, 0, size, size, null)
+            } finally { graphics.dispose() }
+            return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
+        }
+        val sizes = listOf(16, 32, 48, 64, 128, 256)
+        val images = sizes.map(::pngAt)
+        val directory = ByteBuffer.allocate(6 + sizes.size * 16).order(ByteOrder.LITTLE_ENDIAN)
+        directory.putShort(0).putShort(1).putShort(sizes.size.toShort())
+        var offset = directory.capacity()
+        sizes.forEachIndexed { index, size ->
+            directory.put((size % 256).toByte()).put((size % 256).toByte()).put(0.toByte()).put(0.toByte())
+            directory.putShort(1).putShort(32).putInt(images[index].size).putInt(offset)
+            offset += images[index].size
+        }
+        val windowsTarget = outputWindowsIcon.get().asFile
+        windowsTarget.parentFile.mkdirs()
+        windowsTarget.outputStream().use { out ->
+            out.write(directory.array())
+            images.forEach(out::write)
+        }
         val chunks = listOf(
             "icp4" to 16,
             "icp5" to 32,
@@ -35,16 +70,7 @@ abstract class GenerateMacIconTask : DefaultTask() {
         val body = ByteArrayOutputStream()
         DataOutputStream(body).use { out ->
             chunks.forEach { (type, size) ->
-                val image = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
-                val graphics = image.createGraphics()
-                try {
-                    graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
-                    graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
-                    graphics.drawImage(source, 0, 0, size, size, null)
-                } finally {
-                    graphics.dispose()
-                }
-                val png = ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
+                val png = pngAt(size)
                 out.writeBytes(type)
                 out.writeInt(png.size + 8)
                 out.write(png)

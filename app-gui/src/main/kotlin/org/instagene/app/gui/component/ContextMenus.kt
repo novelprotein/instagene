@@ -33,12 +33,15 @@ internal fun monospacedTextArea(rows: Int = 12, cols: Int = 80, text: String = "
         font = java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, 12)
     }
 
-internal fun JTable.installRowContextMenu(popupForRow: (modelRow: Int?) -> JPopupMenu?) {
+internal fun JTable.installRowContextMenu(
+    preserveSelection: Boolean = false,
+    popupForRow: (modelRow: Int?) -> JPopupMenu?,
+) {
     fun maybeShow(e: MouseEvent) {
         if (!e.isPopupTrigger) return
         val viewRow = rowAtPoint(e.point)
         val modelRow = if (viewRow >= 0) {
-            selectionModel.setSelectionInterval(viewRow, viewRow)
+            if (!preserveSelection || !isRowSelected(viewRow)) selectionModel.setSelectionInterval(viewRow, viewRow)
             convertRowIndexToModel(viewRow)
         } else {
             clearSelection()

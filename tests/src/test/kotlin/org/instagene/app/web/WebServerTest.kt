@@ -7,6 +7,8 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertContentEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -112,6 +114,36 @@ class WebServerTest {
         try {
             val address = server.address.address
             assertTrue(address.isLoopbackAddress, "Expected loopback bind, got ${address.hostAddress}")
+        } finally {
+            WebServer.stop()
+        }
+    }
+
+    @Test
+    fun servesCanonicalLogoWithoutTextEncodingAndKeepsStaticRoutes() {
+        val expected = assertNotNull(javaClass.getResourceAsStream("/org/instagene/app/gui/icons/logo.png"))
+            .use { it.readBytes() }
+        val server = WebServer.start(0)
+        try {
+            val base = "http://localhost:${server.address.port}"
+            val logo = client.send(HttpRequest.newBuilder(URI("$base/logo.png")).GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray())
+            assertEquals(200, logo.statusCode())
+            assertEquals("image/png", logo.headers().firstValue("Content-Type").orElse(""))
+            assertContentEquals(expected, logo.body())
+            val index = get("$base/")
+            assertTrue(index.contains("rel=\"icon\" type=\"image/png\" href=\"logo.png\""))
+            assertTrue(index.contains("src=\"logo.png\""))
+            for ((path, type) in listOf("style.css" to "text/css", "app.js" to "application/javascript")) {
+                val response = client.send(HttpRequest.newBuilder(URI("$base/$path")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString())
+                assertEquals(200, response.statusCode())
+                assertEquals("$type; charset=utf-8", response.headers().firstValue("Content-Type").orElse(""))
+                assertTrue(response.body().isNotEmpty())
+            }
+            for (path in listOf("missing.png", "../logo.png", "%2e%2e/logo.png", "nested/logo.png")) {
+                assertEquals(404, statusOf(HttpRequest.newBuilder(URI("$base/$path")).GET().build()))
+            }
         } finally {
             WebServer.stop()
         }

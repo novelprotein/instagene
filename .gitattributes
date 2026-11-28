@@ -6,6 +6,7 @@
 tests/src/test/resources/fixtures/** text eol=lf
 engine/src/main/resources/org/instagene/core/samples/** text eol=lf
 
-# Git executes these hooks through Bash, including on Windows.
+# Git uses minimal POSIX launchers to bootstrap the Python hooks on every OS.
 .githooks/* text eol=lf
-scripts/*.sh text eol=lf
+scripts/*.py text eol=lf
+scripts/tests/*.py text eol=lf

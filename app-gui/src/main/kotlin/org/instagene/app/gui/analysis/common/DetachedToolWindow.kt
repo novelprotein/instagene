@@ -1,5 +1,6 @@
 package org.instagene.app.gui.analysis.common
 import org.instagene.app.gui.document.SeqDocument
+import org.instagene.app.gui.ApplicationIcons
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import javax.swing.JFrame
@@ -11,6 +12,7 @@ internal class DetachedToolWindow(
 ) : JFrame("InstaGene \u2014 $toolName") {
 
     init {
+        ApplicationIcons.install(this)
         contentPane = panel
         defaultCloseOperation = DISPOSE_ON_CLOSE
         addWindowListener(object : WindowAdapter() {

@@ -2,6 +2,9 @@
 
 package org.instagene.app.gui
 
+import org.instagene.app.gui.analysis.common.DIGEST_TOOL
+import org.instagene.app.gui.analysis.common.ENZYME_REPORTS_TOOL
+import org.instagene.app.gui.analysis.common.PRIMERS_TOOL
 import org.instagene.app.gui.component.*
 import org.instagene.app.gui.dialog.SettingsDialog
 import org.instagene.app.gui.document.*
@@ -9,6 +12,7 @@ import org.instagene.app.gui.edit.EditHistoryPanel
 import org.instagene.app.gui.edit.EditMenu
 import org.instagene.app.gui.edit.EditRecorder
 import org.instagene.app.gui.edit.SequenceEditActions
+import org.instagene.app.gui.edit.SequenceEditService
 import org.instagene.app.gui.edit.TextEditActions
 import org.instagene.app.gui.file.*
 import org.instagene.app.gui.menu.*
@@ -26,6 +30,8 @@ import org.instagene.app.gui.tool.library.WorkflowLibraryPanel
 import org.instagene.app.gui.tool.map.PlasmidMapPanel
 import org.instagene.app.gui.tool.primer.PrimersPanel
 import org.instagene.app.gui.tool.sequence.SequenceGraphics
+import org.instagene.app.gui.tool.sequence.SequenceContextAction
+import org.instagene.app.gui.tool.sequence.SequenceContextTarget
 import org.instagene.app.gui.tool.sequence.SequenceInteraction
 import org.instagene.app.gui.tool.sequence.SequenceObject
 import org.instagene.app.gui.tool.sequence.SequenceView
@@ -76,8 +82,10 @@ class InstaGeneContent(
     /** One tab per open document. */
     val docTabs = JTabbedPane()
 
-    /** The tool panels (Info/Map/Sequence/Enzyme/Features/Primers/Library/History), shared across documents. */
+    /** Top-level tool panels shared across documents. */
     val toolTabs = JTabbedPane()
+    // Preferences and project layouts both store positions in this original order.
+    private val savedToolOrder = listOf("Info", "Map", "Sequence", "Features", PRIMERS_TOOL, "Library", "Analysis", "History", DIGEST_TOOL)
 
     /**
      * The document on the selected tab, when it is a sequence; creates a fresh
@@ -304,6 +312,7 @@ class InstaGeneContent(
         sequenceInteraction = SequenceInteraction(initial)
         sequenceView = SequenceView(initial).apply {
             interaction = sequenceInteraction
+            onContextAction = ::runSequenceContextAction
             graphicsMode = if (prefs.value.detailedSequenceGraphics) SequenceGraphics.DETAILED else SequenceGraphics.SIMPLIFIED
         }
         textEditorView = TextEditorView(TextDocument())
@@ -316,6 +325,7 @@ class InstaGeneContent(
             { start, end -> sequenceView.revealRange(start, end) },
             prefs,
         )
+        primersPanel = PrimersPanel(initial, prefs)
         analysisPanel = AnalysisPanel(
             initial,
             { seq ->
@@ -325,18 +335,20 @@ class InstaGeneContent(
             { start, end -> sequenceView.revealRange(start, end) },
             ncbiClient,
             prefs = prefs,
+            embeddedPanels = mapOf(PRIMERS_TOOL to primersPanel, DIGEST_TOOL to digestPanel),
         )
         plasmidMapPanel = PlasmidMapPanel(initial).apply {
             onSelect = { start, end -> sequenceView.revealRange(start, end) }
+            onContextAction = ::runSequenceContextAction
         }
         featuresPanel = FeaturesPanel(initial, prefs) { start, end -> sequenceView.revealRange(start, end) }
-        primersPanel = PrimersPanel(initial, prefs)
         featuresPanel.interaction = sequenceInteraction
+        featuresPanel.onContextAction = ::runSequenceContextAction
         digestPanel.interaction = sequenceInteraction
         primersPanel.interaction = sequenceInteraction
         featuresPanel.onDesignPrimers = { start, end ->
             primersPanel.setTarget(start, end)
-            toolTabs.selectedIndex = toolTabs.indexOfTab("Primers")
+            openWorkspace(PRIMERS_TOOL)
         }
         primersPanel.onPreview = { annotations, range ->
             sequenceView.primerPreview = annotations
@@ -347,21 +359,21 @@ class InstaGeneContent(
             SwingUtilities.invokeLater { sequenceView.revealObjectRange(start, end) }
         }
         sequenceInteraction.onNavigate = { tab ->
-            val index = toolTabs.indexOfTab(tab)
-            if (index >= 0) toolTabs.selectedIndex = index
+            openWorkspace(tab)
             when (val item = sequenceInteraction.selected) {
                 is SequenceObject.Annotation -> if (tab == "Features") featuresPanel.selectObject(item.feature)
-                is SequenceObject.Site -> if (tab == "Enzyme") digestPanel.selectObject(item.site)
-                is SequenceObject.Primer -> if (tab == "Primers") primersPanel.selectObject(item)
+                is SequenceObject.Site -> if (tab == DIGEST_TOOL) digestPanel.selectObject(item.site)
+                is SequenceObject.Primer -> if (tab == PRIMERS_TOOL) primersPanel.selectObject(item)
                 null -> {}
             }
         }
-        infoPanel = InfoPanel(initial, { openFile() }, ncbiClient, prefs = prefs)
+        statusBar = StatusBar(initial, sequenceView)
+        infoPanel = InfoPanel(initial, { openFile() }, ncbiClient, prefs, statusBar::setMessage)
+        featuresPanel.onCiteFeatures = infoPanel::citeFeatures
         libraryPanel = LibraryPanel(prefs, initial, sequenceView) { seq ->
             openSequence(seq)
             toolTabs.selectedIndex = toolTabs.indexOfTab("Sequence")
         }
-        statusBar = StatusBar(initial, sequenceView)
         editHistoryPanel = EditHistoryPanel(editRecorder)
 
         docTabs.tabLayoutPolicy = JTabbedPane.SCROLL_TAB_LAYOUT
@@ -412,8 +424,9 @@ class InstaGeneContent(
         add(statusBar, BorderLayout.SOUTH)
         installCommandPaletteShortcut()
 
-        toolTabs.addChangeListener { prefs.update { it.copy(activeTab = toolTabs.selectedIndex) } }
-        toolTabs.selectedIndex = prefs.value.activeTab.coerceIn(0, toolTabs.tabCount - 1)
+        restoreToolTab(prefs.value.activeTab)
+        toolTabs.addChangeListener { rememberToolTab() }
+        analysisPanel.workspace.onToolChanged = { if (toolTabs.selectedComponent === analysisPanel) rememberToolTab() }
 
         applyFileBrowserVisible(fileBrowserVisible)
         updateWorkingState()
@@ -531,6 +544,83 @@ class InstaGeneContent(
     }
 
     // ------------------------------------------------------------- documents
+
+    private fun openWorkspace(name: String) {
+        val tab = when (name) {
+            PRIMERS_TOOL, DIGEST_TOOL -> {
+                analysisPanel.selectTool(name)
+                "Analysis"
+            }
+            else -> name
+        }
+        val index = toolTabs.indexOfTab(tab)
+        if (index >= 0) toolTabs.selectedIndex = index
+    }
+
+    private fun savedToolTab(): Int {
+        val index = toolTabs.selectedIndex
+        if (index < 0) return 0
+        val tab = toolTabs.getTitleAt(index)
+        val tool = analysisPanel.selectedTool()
+        val destination = if (tab == "Analysis" && (tool == PRIMERS_TOOL || tool == DIGEST_TOOL)) tool else tab
+        return savedToolOrder.indexOf(destination)
+    }
+
+    private fun rememberToolTab() {
+        val position = savedToolTab()
+        prefs.update { it.copy(activeTab = position) }
+    }
+
+    private fun restoreToolTab(position: Int) {
+        val destination = savedToolOrder[position.coerceIn(savedToolOrder.indices)]
+        if (destination == "Analysis" && analysisPanel.selectedTool() in listOf(PRIMERS_TOOL, DIGEST_TOOL)) {
+            analysisPanel.selectTool("Search")
+        }
+        openWorkspace(destination)
+    }
+
+    private fun runSequenceContextAction(target: SequenceContextTarget, action: SequenceContextAction) {
+        if (!target.isCurrent(activeDoc as? SeqDocument)) return
+        fun showTab(name: String) {
+            toolTabs.selectedIndex = toolTabs.indexOfTab(name)
+        }
+        val feature = target.feature
+        val row = if (feature == null) -1 else target.sequence.features.indexOfFirst { it === feature }
+        if (feature != null && row < 0) return
+        when (action) {
+            SequenceContextAction.ANNOTATE -> featuresPanel.addFeatureDialog()
+            SequenceContextAction.EXTRACT -> {
+                SequenceEditService.extractSelection(target.document)?.let { openSequence(it) }
+                showTab("Sequence")
+            }
+            SequenceContextAction.EDIT_FEATURE -> featuresPanel.editFeatureElement(row)
+            SequenceContextAction.REVEAL_FEATURE -> featuresPanel.revealFeature(row)
+            SequenceContextAction.OPEN_FEATURES -> {
+                if (feature != null) {
+                    sequenceInteraction.select(SequenceObject.Annotation(feature))
+                    sequenceInteraction.openSelected()
+                }
+            }
+            SequenceContextAction.VALIDATE_FRAME -> featuresPanel.showFeatureTranslation(row)
+            SequenceContextAction.SEARCH -> {
+                analysisPanel.workspace.useSearchPattern(target.sequence.sub(target.start, target.end))
+                showTab("Analysis")
+            }
+            SequenceContextAction.TRANSLATE -> {
+                analysisPanel.workspace.useTranslationRegion(target.start, target.end)
+                showTab("Analysis")
+            }
+            SequenceContextAction.BLAST -> {
+                target.document.select(target.start, target.end)
+                analysisPanel.workspace.useBlastRegion()
+                showTab("Analysis")
+            }
+            SequenceContextAction.PRIMER_TARGET -> {
+                primersPanel.setTarget(target.start, target.end)
+                openWorkspace(PRIMERS_TOOL)
+            }
+        }
+    }
 
     /** Opens a fresh empty sequence in a new tab. */
     fun newDocument(): SeqDocument = openSequence(Seq(""))
@@ -830,7 +920,9 @@ class InstaGeneContent(
      */
     fun closeTab(doc: Doc, force: Boolean = false): Boolean {
         if (!hub.contains(doc)) return false
+        if (!force && doc is SeqDocument) infoPanel.commitPendingEdits(doc)
         if (!force && !confirmDiscardChanges(owner, doc)) return false
+        if (doc is SeqDocument) infoPanel.discardPendingEdits(doc)
         editRecorder.recordDocumentClosed(doc)
         editRecorder.unbind(doc)
         hub.remove(doc)
@@ -845,6 +937,7 @@ class InstaGeneContent(
 
     /** Prompts once per dirty document; returns true when every tab may be closed. */
     fun confirmCloseAll(frame: JFrame?): Boolean {
+        (hub.active as? SeqDocument)?.let { infoPanel.commitPendingEdits(it) }
         for (d in hub.openDocuments) {
             if (!confirmDiscardChanges(frame, d)) return false
         }
@@ -896,7 +989,7 @@ class InstaGeneContent(
         if (fileBrowserVisible) applyExpandedTreeWidth()
         val files = opened.openDocuments()
         if (files.isEmpty()) {
-            toolTabs.selectedIndex = opened.manifest.layout.activeToolTab.coerceIn(0, toolTabs.tabCount - 1)
+            restoreToolTab(opened.manifest.layout.activeToolTab)
             persistProject()
             updateWorkingState()
             rebuildMenuBar()
@@ -924,7 +1017,7 @@ class InstaGeneContent(
                     }
                 }
                 opened.activeDocument()?.let { active -> hub.documentFor(active)?.let { hub.activate(it) } }
-                toolTabs.selectedIndex = opened.manifest.layout.activeToolTab.coerceIn(0, toolTabs.tabCount - 1)
+                restoreToolTab(opened.manifest.layout.activeToolTab)
                 loadingProject = false
                 persistProject()
                 rebuildMenuBar()
@@ -962,7 +1055,7 @@ class InstaGeneContent(
         p.setOpenDocuments(hub.openDocuments.mapNotNull { it.file })
         val active = activeDoc?.file
         p.setActive(if (active != null && p.relativePath(active) != null) active else null)
-        p.setLayout(ProjectLayout(activeToolTab = toolTabs.selectedIndex, treeSplitRatio = splitRatio()))
+        p.setLayout(ProjectLayout(activeToolTab = savedToolTab(), treeSplitRatio = splitRatio()))
         p.save()
         editRecorder.flush()
     }
@@ -1396,6 +1489,8 @@ class InstaGeneContent(
             statusBar.bindDocument(active)
             (editorHost.layout as CardLayout).show(editorHost, cardTools)
         } else {
+            infoPanel.commitPendingEdits()
+            infoPanel.discardPendingEdits()
             textEditorView.bindDocument(active as? TextDocument ?: return)
             (editorHost.layout as CardLayout).show(editorHost, cardText)
         }
@@ -1435,6 +1530,7 @@ class InstaGeneContent(
                 onCloseTab = { closeTab(activeDoc ?: newDocument()) },
                 onExit = onRequestClose,
                 onTitleChanged = { updateTitle() },
+                commitSequenceEditors = infoPanel::commitPendingEdits,
             ),
             edit = EditMenu(
                 owner,
@@ -1453,7 +1549,7 @@ class InstaGeneContent(
                 sequenceView,
                 isFileBrowserVisible = { fileBrowserVisible },
                 onFileBrowserVisible = { visible -> setFileBrowserVisible(visible) },
-                onSelectToolTab = { name -> toolTabs.selectedIndex = toolTabs.indexOfTab(name) },
+                onSelectToolTab = ::openWorkspace,
             ),
             tools = ToolsMenu(
                 menusDoc,
@@ -1486,7 +1582,7 @@ class InstaGeneContent(
             menuBar.add(set.tools.create().apply { isEnabled = sequence })
             menuBar.add(createCommandMenu())
             menuBar.add(set.tools.createActions().apply { isEnabled = sequence })
-            menuBar.add(HelpMenu().create())
+            menuBar.add(HelpMenu(owner).create())
         }
         menuBar.revalidate()
         menuBar.repaint()
@@ -1524,7 +1620,7 @@ class InstaGeneContent(
         menuBar.add(emptyStateMenuSet.tools.create().apply { isEnabled = false })
         menuBar.add(createCommandMenu())
         menuBar.add(JMenu("Actions").apply { isEnabled = false })
-        menuBar.add(HelpMenu().create())
+        menuBar.add(HelpMenu(owner).create())
     }
 
     /** A compact keyboard-first route to documents, projects, tools, and workflows. */
@@ -1579,14 +1675,17 @@ class InstaGeneContent(
             })
         }
 
-        listOf("Info", "Map", "Sequence", "Features", "Primers", "Library", "Analysis", "History", "Enzyme").forEach { name ->
-            add(CommandPaletteCommand("panel.${name.lowercase()}", "Show $name panel", "Open the $name workspace", listOf("panel tab")) {
+        savedToolOrder.forEach { name ->
+            val id = if (name == DIGEST_TOOL) "panel.enzyme" else "panel.${name.lowercase()}"
+            val label = if (name == PRIMERS_TOOL || name == DIGEST_TOOL) "Open $name" else "Show $name panel"
+            add(CommandPaletteCommand(id, label, "Open the $name workspace", listOf("panel tab")) {
                 ensureSequenceWorkspace(Seq(""))
-                toolTabs.selectedIndex = toolTabs.indexOfTab(name)
+                openWorkspace(name)
             })
         }
-        analysisPanel.toolNames().forEach { name ->
-            add(CommandPaletteCommand("analysis.${name.lowercase()}", "Open $name", "Analysis tool", listOf("analysis tool workflow")) {
+        analysisPanel.toolNames().filterNot { it == PRIMERS_TOOL || it == DIGEST_TOOL }.forEach { name ->
+            val id = if (name == ENZYME_REPORTS_TOOL) "analysis.enzymes" else "analysis.${name.lowercase()}"
+            add(CommandPaletteCommand(id, "Open $name", "Analysis tool", listOf("analysis tool workflow")) {
                 ensureSequenceWorkspace(Seq(""))
                 analysisPanel.selectTool(name)
                 toolTabs.selectedIndex = toolTabs.indexOfTab("Analysis")
@@ -1692,11 +1791,9 @@ class InstaGeneContent(
                 add(editorScroll, BorderLayout.CENTER)
             })
             addTab("Features", featuresPanel)
-            addTab("Primers", primersPanel)
             addTab("Library", libraryPanel)
             addTab("Analysis", analysisPanel)
             addTab("History", editHistoryPanel)
-            addTab("Enzyme", digestPanel)
         }
         return toolTabs
     }

@@ -122,7 +122,7 @@ class LibraryPanel(
         editElementButton.isEnabled = hasRow
         deleteButton.isEnabled = hasRow
         summary.text = if (libraryModel.rowCount == 0) {
-            "Add an item here, or save one from the Primers, Enzyme, or Features tab."
+            "Add an item here, or save one from Primers, Restriction Digest, or Features."
         } else {
             "${libraryModel.rowCount} saved item(s)."
         }

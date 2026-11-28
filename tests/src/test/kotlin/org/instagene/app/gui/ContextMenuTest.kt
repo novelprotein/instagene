@@ -14,17 +14,254 @@ import org.instagene.app.gui.tool.library.LibraryPanel
 import org.instagene.app.gui.tool.primer.PrimersPanel
 import org.instagene.app.gui.tool.sequence.SequenceView
 import org.instagene.core.project.SeqProject
+import org.instagene.core.enzyme.Enzymes
 import org.instagene.core.sequence.Feature
+import org.instagene.core.sequence.FeatureSegment
+import org.instagene.core.sequence.PrimerAnnotation
+import org.instagene.core.sequence.ReferenceCitations
 import org.instagene.core.sequence.Seq
+import org.instagene.core.sequence.SeqKind
+import org.instagene.core.sequence.SequenceRecordMetadata
+import org.instagene.core.sequence.SequenceReference
+import org.instagene.core.sequence.Strand
+import org.instagene.core.sequence.Topology
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.MouseEvent
+import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
 import javax.swing.*
 import kotlin.test.*
 
 class ContextMenuTest {
+    @Test
+    fun citationMenusUseEverySelectedFeatureAndUndoTheLinksTogether() = onEdt {
+        val content = InstaGeneContent()
+        try {
+            val doc = content.openSequence(Seq(
+                bases = "ACGTACGTACGT",
+                features = listOf(
+                    Feature("zulu", start = 0, end = 2),
+                    Feature("alpha", start = 3, end = 5),
+                    Feature("beta", start = 6, end = 8),
+                ),
+                recordMetadata = SequenceRecordMetadata(references = listOf(SequenceReference("4", title = "Source"))),
+            ))
+            content.featuresPanel.onCiteFeatures = { target, rows, create ->
+                assertSame(doc, target)
+                assertEquals(false, create)
+                target.mutate("cite features") { ReferenceCitations.setCitedFeatures(it, 4, rows) }
+            }
+            val table = descendants(content.featuresPanel, JTable::class.java).single()
+            table.rowSorter.toggleSortOrder(0)
+            table.setRowSelectionInterval(0, 1)
+            popupClick(table, 1)
+            table.componentPopupMenu.item("Cite with existing reference…").doClick()
+            assertEquals(setOf(1, 2), ReferenceCitations.citedFeatures(doc.seq, ReferenceCitations.entries(doc.seq).single()))
+            val list = content.infoPanel.referencesList
+            list.setSize(240, 150)
+            val referenceMenu = popupAt(list, 8, 8)
+            assertTrue(referenceMenu.item("Manage cited features…").isEnabled)
+            assertTrue(referenceMenu.item("Remove reference").isEnabled)
+            assertTrue(doc.undo())
+            assertEquals(emptySet(), ReferenceCitations.citedFeatures(doc.seq, ReferenceCitations.entries(doc.seq).single()))
+        } finally {
+            content.dispose()
+        }
+    }
+
+    @Test
+    fun menusAndCommandPaletteRevealToolsHiddenByTheSidebarFilter() = onEdt {
+        val content = InstaGeneContent()
+        try {
+            content.openSequence(Seq("source", "ACGT"))
+            val filter = analysisField(content, "analysisToolFilter", JTextField::class.java)
+            val navigation = analysisField(content, "analysisToolNavigation", JTree::class.java)
+            filter.text = "alignment"
+            val actions = (0 until content.menuBar.menuCount).map(content.menuBar::getMenu).single { it?.text == "Actions" }
+            assertNotNull(actions).item("Translation and Codon Design").doClick()
+            assertEquals("", filter.text)
+            assertEquals("Translation / Structure", navigation.lastSelectedPathComponent.toString())
+            assertEquals("Analysis", content.toolTabs.getTitleAt(content.toolTabs.selectedIndex))
+
+            filter.text = "plasmid"
+            content.commandPaletteCommands().single { it.id == "analysis.virtual gel" }.action()
+            assertEquals("", filter.text)
+            assertEquals("Virtual Gel", navigation.lastSelectedPathComponent.toString())
+
+            filter.text = "digest"
+            assertTrue((0 until navigation.rowCount).any { navigation.getPathForRow(it).lastPathComponent.toString() == "Restriction Digest" })
+            val view = (0 until content.menuBar.menuCount).map(content.menuBar::getMenu).single { it?.text == "View" }
+            (assertNotNull(view).item("Panels") as JMenu).item("Restriction Digest").doClick()
+            assertEquals("Restriction Digest", navigation.lastSelectedPathComponent.toString())
+            assertTrue(content.digestPanel.isVisible)
+
+            val primerCommands = content.commandPaletteCommands().filter { it.label == "Open Primers" }
+            assertEquals(listOf("panel.primers"), primerCommands.map { it.id })
+            primerCommands.single().action()
+            assertEquals("", filter.text)
+            assertEquals("Primers", navigation.lastSelectedPathComponent.toString())
+            assertTrue(content.primersPanel.isVisible)
+            assertFalse(content.digestPanel.isVisible)
+        } finally {
+            content.dispose()
+        }
+    }
+
+    @Test
+    fun restrictionSiteAndPrimerTracksOpenTheirAnalysisCards() = onEdt {
+        val content = InstaGeneContent()
+        try {
+            val primer = PrimerAnnotation("saved primer", "ACGTACGT", 12, 20)
+            val doc = content.openSequence(Seq("source", "AAAGAATTCCCCACGTACGTTTT", primers = listOf(primer)))
+            val enzyme = Enzymes.require("EcoRI")
+            content.digestPanel.selectEnzymes(listOf(enzyme))
+            val view = content.sequenceView
+            view.setSize(850, 350)
+            paint(view)
+            for ((name, tool) in listOf("EcoRI" to "Restriction Digest", primer.name to "Primers")) {
+                val hit = (0 until 160).asSequence().flatMap { y ->
+                    (0 until view.width step 3).asSequence().map { x -> x to y }
+                }.first { (x, y) ->
+                    view.getToolTipText(MouseEvent(view, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false))
+                        .startsWith(name)
+                }
+                popupAt(view, hit.first, hit.second).item("Open in $tool").doClick()
+                assertEquals("Analysis", content.toolTabs.getTitleAt(content.toolTabs.selectedIndex))
+                assertEquals(tool, content.analysisPanel.selectedTool())
+                if (tool == "Restriction Digest") assertEquals(enzyme, content.digestPanel.selectedEnzymeInTable())
+            }
+            assertEquals(listOf(enzyme), doc.mappedEnzymes)
+            assertEquals(listOf(primer), doc.seq.primers)
+        } finally {
+            content.dispose()
+        }
+    }
+
+    @Test
+    fun selectionPopupPreparesEachToolAndExtractsWithoutEditingTheSource() = onEdt {
+        val content = InstaGeneContent()
+        try {
+            val doc = content.openSequence(Seq("source", "CCCATGAAATAAGGG"))
+            val view = content.sequenceView
+            doc.select(3, 12)
+            fun selectionMenu() = popupAt(view).item("Use Selection In") as JMenu
+
+            selectionMenu().item("Search").doClick()
+            assertEquals("Search", content.analysisPanel.selectedTool())
+            assertEquals("ATGAAATAA", analysisField(content, "analysisSearchPattern", JTextField::class.java).text)
+
+            selectionMenu().item("Translation / Structure").doClick()
+            assertEquals("Translation / Structure", content.analysisPanel.selectedTool())
+            assertEquals("Selected bases (4–12)", analysisField(content, "translationInput", JComboBox::class.java).selectedItem)
+            assertTrue(descendants(content.analysisPanel, JComboBox::class.java).any { it.selectedItem == "Make protein" })
+
+            selectionMenu().item("NCBI / BLAST").doClick()
+            assertEquals("NCBI / BLAST", content.analysisPanel.selectedTool())
+            assertEquals("Selected bases", analysisField(content, "ncbiQuerySource", JComboBox::class.java).selectedItem)
+            assertTrue(descendants(content.analysisPanel, JButton::class.java).any { it.text == "Run BLAST" && it.isEnabled })
+            assertEquals(3 to 12, doc.selectionStart to doc.selectionEnd)
+
+            selectionMenu().item("Primer Target").doClick()
+            assertEquals("Analysis", content.toolTabs.getTitleAt(content.toolTabs.selectedIndex))
+            assertEquals("Primers", content.analysisPanel.selectedTool())
+            assertEquals("4" to "12", content.primersPanel.rangeFields())
+
+            popupAt(view).item("Open Selection as New Sequence").doClick()
+            assertEquals("ATGAAATAA", content.doc.seq.bases)
+            assertEquals("CCCATGAAATAAGGG", doc.seq.bases)
+            assertEquals("Whole sequence", analysisField(content, "translationInput", JComboBox::class.java).selectedItem)
+        } finally {
+            content.dispose()
+        }
+    }
+
+    @Test
+    fun featurePopupsUseTheClickedSpanAcrossTheSortedTableSequenceAndMap() = onEdt {
+        val content = InstaGeneContent()
+        try {
+            val feature = Feature("alpha", "CDS", 40, 100, Strand.REVERSE,
+                segments = listOf(FeatureSegment(40, 55), FeatureSegment(85, 100)))
+            val doc = content.openSequence(Seq("source", "ACGT".repeat(100), topology = Topology.CIRCULAR,
+                features = listOf(Feature("zulu", "gene", 10, 20), feature)))
+            doc.select(5, 9)
+            val table = descendants(content.featuresPanel, JTable::class.java).single()
+            table.rowSorter.toggleSortOrder(0)
+            assertEquals(1, table.convertRowIndexToModel(0))
+            popupClick(table, 0)
+            assertEquals(5 to 9, doc.selectionStart to doc.selectionEnd)
+            (table.componentPopupMenu.item("Use Feature Span In") as JMenu).item("Primer Target").doClick()
+            assertEquals("41" to "100", content.primersPanel.rangeFields())
+
+            val view = content.sequenceView
+            view.setSize(850, 400)
+            paint(view)
+            val track = assertNotNull(view.featureBarHitCenterForTest(feature.name))
+            val featureMenu = popupAt(view, track.first, track.second)
+            assertEquals(5 to 9, doc.selectionStart to doc.selectionEnd)
+            assertTrue(featureMenu.item("Validate Reading Frame").isEnabled)
+            featureMenu.item("Open in Features").doClick()
+            assertEquals("Features", content.toolTabs.getTitleAt(content.toolTabs.selectedIndex))
+            assertEquals(1, content.featuresPanel.selectedFeatureRow())
+            assertEquals(5 to 9, doc.selectionStart to doc.selectionEnd)
+            descendants(content.featuresPanel, JButton::class.java).single { it.text == "Design primers…" }.doClick()
+            assertEquals("Primers", content.analysisPanel.selectedTool())
+            assertEquals("41" to "100", content.primersPanel.rangeFields())
+            content.analysisPanel.selectTool("Search")
+            val firstTab = content.docTabs.selectedIndex
+            content.openSequence(Seq("other", "TGCA".repeat(20)))
+            content.docTabs.selectedIndex = firstTab
+            content.analysisPanel.selectTool("Primers")
+            assertEquals("41" to "100", content.primersPanel.rangeFields())
+
+            val map = content.plasmidMapPanel
+            map.setSize(700, 500)
+            map.doLayout()
+            val canvas = map.canvasForTest()
+            canvas.size = canvas.preferredSize
+            paint(canvas)
+            val arc = assertNotNull(map.featureArcHitCenterForTest(feature.name))
+            val label = assertNotNull(map.featureLabelHitCenterForTest(feature.name))
+            for ((x, y) in listOf(arc, label)) {
+                val menu = popupAt(canvas, x, y)
+                assertTrue(menu.item("Edit Feature…").isEnabled)
+                (menu.item("Use Feature Span In") as JMenu).item("Search").doClick()
+                assertEquals(doc.seq.sub(feature.start, feature.end),
+                    analysisField(content, "analysisSearchPattern", JTextField::class.java).text)
+                assertEquals(5 to 9, doc.selectionStart to doc.selectionEnd)
+            }
+        } finally {
+            content.dispose()
+        }
+    }
+
+    @Test
+    fun unavailableAndStaleTargetsCannotStartAWorkflow() = onEdt {
+        val content = InstaGeneContent()
+        try {
+            val view = content.sequenceView
+            content.openSequence(Seq(""))
+            assertTrue(popupAt(view).components.filterIsInstance<JMenu>().isEmpty())
+
+            val protein = content.openSequence(Seq("protein", "MKT", kind = SeqKind.PROTEIN))
+            protein.select(0, 3)
+            val menu = popupAt(view).item("Use Selection In") as JMenu
+            assertEquals(listOf("Search"), menu.menuComponents.filterIsInstance<JMenuItem>().map { it.text })
+            val search = menu.item("Search")
+            protein.select(0, 2)
+            content.toolTabs.selectedIndex = content.toolTabs.indexOfTab("Sequence")
+            search.doClick()
+            assertEquals("Sequence", content.toolTabs.getTitleAt(content.toolTabs.selectedIndex))
+
+            val stale = popupAt(view).item("Open Selection as New Sequence")
+            val next = content.openSequence(Seq("next", "ACGT"))
+            stale.doClick()
+            assertSame(next, content.doc)
+        } finally {
+            content.dispose()
+        }
+    }
 
     @Test
     fun toolTablesExposeContextMenusWithTooltips() = onEdt {
@@ -101,6 +338,29 @@ class ContextMenuTest {
 
     private fun JTable.columnName(column: Int): String =
         if (column in 0 until columnCount) getColumnName(column) else javaClass.simpleName
+
+    private fun <T : Component> analysisField(content: InstaGeneContent, name: String, type: Class<T>): T =
+        descendants(content.analysisPanel, type).single { it.name == name }
+
+    private fun popupAt(component: JComponent, x: Int = 1, y: Int = 1): JPopupMenu {
+        val event = MouseEvent(component, MouseEvent.MOUSE_RELEASED, 0, 0, x, y, 1, true, MouseEvent.BUTTON3)
+        component.mouseListeners.forEach { it.mouseReleased(event) }
+        return assertNotNull(component.componentPopupMenu)
+    }
+
+    private fun JPopupMenu.item(name: String): JMenuItem = components.filterIsInstance<JMenuItem>().single { it.text == name }
+
+    private fun JMenu.item(name: String): JMenuItem = popupMenu.item(name)
+
+    private fun paint(component: JComponent) {
+        val image = BufferedImage(component.width, component.height, BufferedImage.TYPE_INT_ARGB)
+        val graphics = image.createGraphics()
+        try {
+            component.paint(graphics)
+        } finally {
+            graphics.dispose()
+        }
+    }
 
     private fun popupClick(table: JTable, row: Int) {
         table.setSize(600, (table.rowCount.coerceAtLeast(1) + 1) * table.rowHeight)

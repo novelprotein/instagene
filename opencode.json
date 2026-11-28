@@ -1,0 +1,19 @@
+{
+  "$schema": "https://opencode.ai",
+  "provider": {
+    "9router": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "9router",
+      "options": {
+        "baseURL": "https://rx5jxrr.abc-tunnel.us/",
+        "apiKey": "sk-e2e76e49723145ce-pzmdyp-33753fc8"
+      },
+      "models": {
+
+        "route": {
+          "name": "9router Router Model"
+        }
+      }
+    }
+  }
+}

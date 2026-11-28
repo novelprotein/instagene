@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.SwingUtilities
 import kotlin.system.exitProcess
 
-/** Standalone entry point for the desktop front-end (`./gradlew :app-gui:runGui`). */
+/** Standalone entry point for the desktop front-end (`python scripts/run.py gui`). */
 fun main(argv: Array<String>) {
     configurePlatformConventions()
     if (GraphicsEnvironment.isHeadless()) {
@@ -48,6 +48,7 @@ fun launch(openPaths: List<String>) {
     SwingUtilities.invokeLater {
         val prefs = Prefs(PrefsStore())
         applySavedTheme(prefs)
+        ApplicationIcons.configureApplication()
         InstaGeneWindow(
             openPaths = openPaths,
             prefs = prefs,

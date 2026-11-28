@@ -18,7 +18,35 @@ object CircularMapLayout {
     )
     data class Plan(
         val center: Point, val radius: Int, val mapHeight: Int, val keyBounds: Rectangle?, val texts: List<Text>,
-    )
+    ) {
+        private val textBounds by lazy {
+            BoundsIndex(32).apply { texts.forEach { add(it.bounds, it) } }
+        }
+
+        internal fun overlapsOtherText(item: Text, bounds: Rectangle): Boolean = textBounds.intersects(bounds, item)
+    }
+
+    private class BoundsIndex(private val bandHeight: Int) {
+        private data class Entry(val bounds: Rectangle, val text: Text?)
+
+        private val bands = HashMap<Int, MutableList<Entry>>()
+
+        private fun bandsFor(bounds: Rectangle): IntRange =
+            Math.floorDiv(bounds.y, bandHeight)..Math.floorDiv(bounds.y + bounds.height - 1, bandHeight)
+
+        fun add(bounds: Rectangle, text: Text? = null) {
+            val entry = Entry(bounds, text)
+            for (band in bandsFor(bounds)) bands.getOrPut(band) { ArrayList() }.add(entry)
+        }
+
+        fun intersects(bounds: Rectangle, except: Text? = null): Boolean {
+            for (band in bandsFor(bounds)) {
+                val entries = bands[band] ?: continue
+                if (entries.any { (except == null || it.text !== except) && it.bounds.intersects(bounds) }) return true
+            }
+            return false
+        }
+    }
 
     private const val MARGIN = 12
     private const val GAP = 8
@@ -53,7 +81,7 @@ object CircularMapLayout {
         require(radius >= 16) { TOO_SMALL }
         val canvas = Rectangle(4, 4, width - 8, mapHeight - 8)
         val placed = ArrayList<Text>()
-        val occupied = ArrayList<Rectangle>()
+        val occupied = BoundsIndex(font.height + GAP * 2 + 4)
         fun point(position: Int, ring: Int): Point {
             val angle = PI / 2 - position.toDouble() / length.coerceAtLeast(1) * PI * 2
             return Point(center.x + (cos(angle) * ring).roundToInt(), center.y - (sin(angle) * ring).roundToInt())
@@ -61,10 +89,10 @@ object CircularMapLayout {
         fun text(kind: Kind, value: String, full: String, x: Int, y: Int, fm: FontMetrics = font,
                  feature: Feature? = null, position: Int? = null, anchor: Point? = null): Text =
             Text(kind, value, full, x, y, Rectangle(x - 3, y - fm.ascent - 2, fm.stringWidth(value) + 6, fm.height + 4), fm, feature, position, anchor)
-        fun free(item: Text): Boolean = canvas.contains(item.bounds) && occupied.none { it.intersects(item.bounds) }
+        fun free(bounds: Rectangle): Boolean = canvas.contains(bounds) && !occupied.intersects(bounds)
         fun add(item: Text) {
             placed += item
-            occupied += Rectangle(item.bounds).apply { grow(GAP, GAP) }
+            occupied.add(Rectangle(item.bounds).apply { grow(GAP, GAP) })
         }
         fun outside(bounds: Rectangle): Boolean {
             val nearestX = center.x.coerceIn(bounds.x, bounds.x + bounds.width)
@@ -108,7 +136,7 @@ object CircularMapLayout {
 
         if (length > 0) {
             val origin = radial(Kind.ORIGIN, "1", 0, detailFont)
-            require(free(origin) && outside(origin.bounds)) { TOO_SMALL }
+            require(free(origin.bounds) && outside(origin.bounds)) { TOO_SMALL }
             add(origin)
         }
         val columnWidth = minOf(width / 2 - MARGIN * 2, viewport.width / 2 - MARGIN * 2)
@@ -120,18 +148,32 @@ object CircularMapLayout {
             val availableWidth = if (exterior) width / 2 - MARGIN * 2 else columnWidth
             val minimum = font.stringWidth("...")
             val widths = listOf(availableWidth - 6, (availableWidth - 6 + minimum) / 2, minimum).distinct()
-            val rows = (MARGIN + font.ascent..mapHeight - MARGIN - font.descent).step(step)
-                .sortedBy { abs(it - preferredY) }
+            val firstRow = MARGIN + font.ascent
+            val lastRow = mapHeight - MARGIN - font.descent
+            val measured = widths.map { budget ->
+                val value = fitText(font, full, budget)
+                val textWidth = font.stringWidth(value)
+                val desiredX = if (left) rail.x + MARGIN else rail.x + rail.width - MARGIN - textWidth
+                val x = desiredX.coerceIn(MARGIN, (width - MARGIN - textWidth).coerceAtLeast(MARGIN))
+                text(kind, value, full, x, 0, feature = feature, position = position, anchor = anchor)
+            }
+            val bounds = Rectangle()
+            fun atRow(item: Text, y: Int): Text? {
+                bounds.setBounds(item.bounds.x, item.bounds.y + y, item.bounds.width, item.bounds.height)
+                return if (free(bounds) && (!exterior || outside(bounds))) {
+                    item.copy(baseline = y, bounds = Rectangle(bounds))
+                } else null
+            }
             // At fit/export, move to a free row before shortening further. In a
             // zoomed viewport, keep nearby labels visible by shortening first.
-            val candidates = if (!exterior && compactCaption) rows.flatMap { y -> widths.map { it to y } }
-                else widths.flatMap { budget -> rows.map { budget to it } }
-            for ((budget, y) in candidates) {
-                val value = fitText(font, full, budget)
-                val desiredX = if (left) rail.x + MARGIN else rail.x + rail.width - MARGIN - font.stringWidth(value)
-                val x = desiredX.coerceIn(MARGIN, (width - MARGIN - font.stringWidth(value)).coerceAtLeast(MARGIN))
-                val item = text(kind, value, full, x, y, feature = feature, position = position, anchor = anchor)
-                if (free(item) && (!exterior || outside(item.bounds))) return item
+            if (!exterior && compactCaption) {
+                for (y in nearestRows(firstRow, lastRow, step, preferredY)) {
+                    for (item in measured) atRow(item, y)?.let { return it }
+                }
+            } else {
+                for (item in measured) {
+                    for (y in nearestRows(firstRow, lastRow, step, preferredY)) atRow(item, y)?.let { return it }
+                }
             }
             throw IllegalArgumentException(TOO_SMALL)
         }
@@ -141,14 +183,14 @@ object CircularMapLayout {
             val anchor = point(site.position, radius + 8)
             val direct = radial(Kind.SITE, fitText(font, site.name, width / 2 - MARGIN * 2 - 6), site.position, font)
                 .copy(fullText = site.name, anchor = anchor)
-            val item = if (free(direct) && outside(direct.bounds)) direct else
+            val item = if (free(direct.bounds) && outside(direct.bounds)) direct else
                 placeCallout(Kind.SITE, site.name, anchor.x < center.x, anchor.y, anchor, position = site.position, exterior = true)
             add(item)
         }
         var tick = tickStep(length)
         while (tick < length) {
             val item = radial(Kind.COORDINATE, formatTick(tick), tick, detailFont)
-            if (free(item) && outside(item.bounds)) add(item)
+            if (free(item.bounds) && outside(item.bounds)) add(item)
             tick += tickStep(length)
         }
 
@@ -158,12 +200,20 @@ object CircularMapLayout {
                 val midpoint = (input.feature.start + input.feature.end) / 2
                 val ring = radius - 24 - input.lane * laneSpacing
                 val anchor = point(midpoint, ring)
-                val inlinePoint = point(midpoint, ring - 20)
-                val item = text(Kind.FEATURE, input.name, input.name, inlinePoint.x - font.stringWidth(input.name) / 2,
-                    inlinePoint.y + font.ascent / 2, feature = input.feature)
-                val arcLength = ring * input.feature.length.toDouble() / length.coerceAtLeast(1) * PI * 2
-                if (!crowded && arcLength > font.stringWidth(input.name) + 10 && free(item)) add(item)
-                else callouts += input to anchor
+                if (!crowded) {
+                    val arcLength = ring * input.feature.length.toDouble() / length.coerceAtLeast(1) * PI * 2
+                    val textWidth = font.stringWidth(input.name)
+                    if (arcLength > textWidth + 10) {
+                        val inlinePoint = point(midpoint, ring - 20)
+                        val item = text(Kind.FEATURE, input.name, input.name, inlinePoint.x - textWidth / 2,
+                            inlinePoint.y + font.ascent / 2, feature = input.feature)
+                        if (free(item.bounds)) {
+                            add(item)
+                            return@forEach
+                        }
+                    }
+                }
+                callouts += input to anchor
             }
             callouts.groupBy { it.second.x < center.x }.forEach { (left, side) ->
                 val sorted = side.sortedBy { it.second.y }
@@ -190,6 +240,25 @@ object CircularMapLayout {
             }
         }
         return Plan(center, radius, mapHeight, keyBounds, placed)
+    }
+
+    /** Walk outward from the preferred baseline, taking the earlier row on ties. */
+    private fun nearestRows(first: Int, last: Int, step: Int, preferred: Int): Sequence<Int> = sequence {
+        if (last < first) return@sequence
+        val lastIndex = (last - first) / step
+        var above = Math.floorDiv(preferred - first, step).coerceIn(-1, lastIndex)
+        var below = above + 1
+        while (above >= 0 || below <= lastIndex) {
+            val upperRow = first + above * step
+            val lowerRow = first + below * step
+            if (below > lastIndex || (above >= 0 && preferred - upperRow <= lowerRow - preferred)) {
+                yield(upperRow)
+                above--
+            } else {
+                yield(lowerRow)
+                below++
+            }
+        }
     }
 
     fun formatTick(tick: Int): String = if (tick >= 1000 && tick % 1000 == 0) "${tick / 1000} kb" else tick.toString()
