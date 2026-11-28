@@ -308,8 +308,10 @@ object Cli {
                 out("--- Site Domestication ---")
                 bench("findInternalSites(8 enzymes)") { SiteDomestication.findInternalSites(seq) }
                 bench("suggestEnzyme(8 enzymes)") { SiteDomestication.suggestEnzyme(seq) }
-                bench("domesticate(8 enzymes)") {
-                    SiteDomestication.domesticate(seq, SiteDomestication.GOLDEN_GATE_ENZYMES)
+                if (!seq.isCircular) {
+                    bench("domesticate(8 enzymes)") {
+                        SiteDomestication.domesticate(seq, SiteDomestication.GOLDEN_GATE_ENZYMES)
+                    }
                 }
                 out()
             }
