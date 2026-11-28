@@ -1,32 +1,32 @@
 {
-  "commit": "013e5b0",
-  "timestamp": "2026-11-18T19:22:21.145304+00:00",
+  "commit": "0b8c244",
+  "timestamp": "2026-11-28T02:11:44.944889+00:00",
   "sequence": "PRS424",
   "length": 5616,
   "results": [
     {
       "label": "SequenceStatistics/computeStats",
-      "ms": 9.6
+      "ms": 12.8
     },
     {
       "label": "SequenceStatistics/gcContentProfile(100, 50)",
-      "ms": 1.2
+      "ms": 1.5
     },
     {
       "label": "SequenceStatistics/gcSkewProfile(100, 50)",
-      "ms": 0.7
+      "ms": 0.9
     },
     {
       "label": "SequenceStatistics/cumulativeGcSkew(100, 50)",
-      "ms": 0.8
+      "ms": 1.1
     },
     {
       "label": "SequenceStatistics/meltingTempProfile(20, 10)",
-      "ms": 1.0
+      "ms": 1.4
     },
     {
       "label": "SequenceStatistics/nucleotideComposition",
-      "ms": 1.6
+      "ms": 2.1
     },
     {
       "label": "SequenceStatistics/codonUsage",
@@ -34,59 +34,59 @@
     },
     {
       "label": "SequenceStatistics/dinucleotideFrequencies",
-      "ms": 2.4
+      "ms": 3.1
     },
     {
       "label": "SequenceStatistics/tandemRepeats(1..10, minRepeats=3)",
-      "ms": 7.9
+      "ms": 7.8
     },
     {
       "label": "SeqOps/transcribe",
-      "ms": 0.5
+      "ms": 0.7
     },
     {
       "label": "SeqOps/backTranscribe",
-      "ms": 0.3
+      "ms": 0.4
     },
     {
       "label": "SeqOps/translateBases(frame=0)",
-      "ms": 3.5
+      "ms": 3.4
     },
     {
       "label": "SeqOps/baseCounts",
-      "ms": 0.5
+      "ms": 0.6
     },
     {
       "label": "SeqOps/find(ATGCATGC)",
-      "ms": 9.6
+      "ms": 11.4
     },
     {
       "label": "Digest/cutSites(EcoRI)",
-      "ms": 3.6
+      "ms": 4.7
     },
     {
       "label": "Digest/cutCounts(ALL 53 enzymes)",
-      "ms": 32.7
+      "ms": 55.7
     },
     {
       "label": "Digest/digest(EcoRI + HindIII)",
-      "ms": 2.1
+      "ms": 3.2
     },
     {
       "label": "ORFsandSearch/findOrfs(30aa)",
-      "ms": 10.2
+      "ms": 18.4
     },
     {
       "label": "ORFsandSearch/orfDensity(200, 100)",
-      "ms": 8.6
+      "ms": 14.4
     },
     {
       "label": "ORFsandSearch/AdvancedSearch.find(ATGC, DNA, 2strands)",
-      "ms": 7.5
+      "ms": 10.5
     },
     {
       "label": "ORFsandSearch/AdvancedSearch.find(MVSK, AA, 2strands)",
-      "ms": 4.1
+      "ms": 4.5
     },
     {
       "label": "PrimerThermodynamics(30nt)/thermodynamicResult",
@@ -102,19 +102,39 @@
     },
     {
       "label": "PrimerThermodynamics(30nt)/assessHairpin",
-      "ms": 1.2
+      "ms": 1.4
     },
     {
       "label": "PrimerThermodynamics(30nt)/fullScreen",
-      "ms": 2.2
+      "ms": 1.2
     },
     {
       "label": "SiteDomestication/findInternalSites(8 enzymes)",
-      "ms": 6.0
+      "ms": 7.4
     },
     {
       "label": "SiteDomestication/suggestEnzyme(8 enzymes)",
-      "ms": 2.1
+      "ms": 2.5
+    },
+    {
+      "label": "CodonOptimization/reverseTranslate(1000 aa)",
+      "ms": 4.0
+    },
+    {
+      "label": "CodonOptimization/optimize(codon usage)",
+      "ms": 6.1
+    },
+    {
+      "label": "Desktop/SequenceView first viewport (10 kb)",
+      "ms": 163.6
+    },
+    {
+      "label": "Desktop/SequenceView first viewport (100 kb)",
+      "ms": 9.8
+    },
+    {
+      "label": "Desktop/SequenceView scrolled viewport (100 kb)",
+      "ms": 10.1
     }
   ]
 }
