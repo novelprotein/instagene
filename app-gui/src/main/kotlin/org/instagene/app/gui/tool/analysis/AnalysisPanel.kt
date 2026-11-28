@@ -12,6 +12,7 @@ import java.awt.BorderLayout
 import java.awt.Window
 import java.io.File
 import javax.swing.JPanel
+import javax.swing.JComponent
 
 /** Persistent GUI workspace for sequence analysis workflows. */
 class AnalysisPanel(
@@ -21,9 +22,11 @@ class AnalysisPanel(
     ncbiClient: NcbiClient = NcbiClient(),
     ncbiPollIntervalMillis: Long = 2_000L,
     prefs: Prefs = Prefs(),
+    embeddedPanels: Map<String, JComponent> = emptyMap(),
 ) : JPanel(BorderLayout()) {
     private var doc = initial
     private var listener: SeqDocument.Listener? = null
+    private var docListenerAttached = false
 
     internal val workspace: AnalysisWorkspace
     internal val detachedWindows = mutableListOf<DetachedToolWindow>()
@@ -35,7 +38,8 @@ class AnalysisPanel(
             ncbiClient = ncbiClient,
             ncbiPollIntervalMillis = ncbiPollIntervalMillis,
             prefs = prefs,
-                onDetached = { panel, name, onClosed ->
+            embeddedPanels = embeddedPanels,
+            onDetached = { panel, name, onClosed ->
                 val window = DetachedToolWindow(panel, name) {
                     detachedWindows.remove(it)
                     onClosed()
@@ -64,8 +68,6 @@ class AnalysisPanel(
         }
         refreshChildren()
     }
-
-    private var docListenerAttached = false
 
     private fun refreshChildren() {
         docListenerAttached = true

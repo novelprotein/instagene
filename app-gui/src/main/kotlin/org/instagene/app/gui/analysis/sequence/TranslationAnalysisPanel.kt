@@ -1,6 +1,7 @@
 package org.instagene.app.gui.analysis.sequence
 
 import org.instagene.app.gui.analysis.common.BoundAnalysisPanel
+import org.instagene.app.gui.document.SeqDocument
 import org.instagene.core.feature.FeatureTranslations
 import org.instagene.core.molecular.CodonDesign
 import org.instagene.core.sequence.SecondaryStructure
@@ -18,6 +19,12 @@ internal class TranslationAnalysisPanel(private val onOpenSequence: (Seq) -> Uni
     private val profile = JComboBox(CodonDesign.PROFILES.map { it.name }.toTypedArray())
     private val window = JSpinner(SpinnerNumberModel(100, 10, 10_000, 10))
     private val output = output()
+    private val input = JComboBox(arrayOf("Whole sequence")).apply {
+        name = "translationInput"
+        accessibleContext.accessibleName = "Translation input"
+    }
+    private data class Region(val document: SeqDocument, val sequence: Seq, val start: Int, val end: Int)
+    private var region: Region? = null
     private var product: Seq? = null
     private var worker: SwingWorker<Pair<String, Seq?>, Unit>? = null
 
@@ -30,14 +37,45 @@ internal class TranslationAnalysisPanel(private val onOpenSequence: (Seq) -> Uni
             toolTipText = "Open a translated or codon-designed product as a new sequence."
             addActionListener { product?.let(onOpenSequence) }
         }
-        add(row(JLabel("Operation"), operation, JLabel("Frame"), frame, JLabel("Codon profile"), profile, JLabel("Window"), window, run, open), BorderLayout.NORTH)
+        add(JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            add(row(JLabel("Input"), input, JLabel("Operation"), operation))
+            add(row(JLabel("Frame"), frame, JLabel("Codon profile"), profile, JLabel("Window"), window, run, open))
+        }, BorderLayout.NORTH)
         add(JScrollPane(output), BorderLayout.CENTER)
+    }
+
+    fun useRegion(start: Int, end: Int) {
+        val replacement = Region(doc, doc.seq, start, end)
+        if (region != replacement) clearResult()
+        region = replacement
+        input.model = DefaultComboBoxModel(arrayOf("Whole sequence", "Selected bases (${start + 1}–$end)"))
+        input.selectedIndex = 1
+        operation.selectedIndex = 1
+        frame.value = 1
+    }
+
+    override fun refreshDocument() {
+        val prepared = region ?: return
+        if (prepared.document !== doc || prepared.sequence !== doc.seq) {
+            region = null
+            input.model = DefaultComboBoxModel(arrayOf("Whole sequence"))
+            clearResult()
+        }
+    }
+
+    private fun clearResult() {
+        worker?.cancel(true)
+        worker = null
+        product = null
+        output.text = ""
     }
 
     private fun execute() {
         product = null
         val selectedProfile = CodonDesign.PROFILES[profile.selectedIndex]
-        val seq = doc.seq
+        val sourceSequence = doc.seq
+        val prepared = region.takeIf { input.selectedIndex == 1 }
         val opIndex = operation.selectedIndex
         val frameValue = (frame.value as Number).toInt() - 1
         val windowValue = (window.value as Number).toInt()
@@ -45,6 +83,7 @@ internal class TranslationAnalysisPanel(private val onOpenSequence: (Seq) -> Uni
         worker?.cancel(true)
         worker = object : SwingWorker<Pair<String, Seq?>, Unit>() {
             override fun doInBackground(): Pair<String, Seq?> {
+                val seq = prepared?.let { it.sequence.subSeq(it.start, it.end) } ?: sourceSequence
                 return when (opIndex) {
                     0 -> SeqOps.findOrfs(seq).joinToString("\n") {
                         "${it.start + 1}..${it.end}\t${it.strand.symbol}\tframe ${it.frame + 1}\t${it.lengthAa} aa"

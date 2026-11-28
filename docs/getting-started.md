@@ -51,24 +51,24 @@ for very large genomes only when the machine has enough memory.
 
 ## Build from source
 
-The repository includes the Gradle wrapper. Java 21 or newer is required for
-the build:
+The repository includes the Gradle wrapper. JDK 21 and Python 3.12 or newer are
+required to build from source:
 
 ~~~bash
 git clone https://github.com/novelprotein/instagene.git
 cd instagene
-./gradlew build
+python scripts/check-build.py
 ~~~
 
 Run one front end directly:
 
 ~~~bash
-./gradlew :app-gui:runGui
-./gradlew :app-cli:runCli --args="help"
-./gradlew :app-web:runWeb --args="--port 8080"
+python scripts/run.py gui
+python scripts/run.py cli --args="help"
+python scripts/run.py web --args="--port 8080"
 ~~~
 
-On Windows, use `gradlew.bat` in place of `./gradlew`.
+Use the same Python commands on Windows, macOS, and Linux.
 
 ## Open your first sequence
 
@@ -123,15 +123,15 @@ sequence for moving work from another application or ELN.
 
 | Command | Purpose |
 |---|---|
-| `./gradlew build` | Build all modules and run checks and tests |
-| `./gradlew :app-gui:runGui` | Run the desktop application |
-| `./gradlew :app-cli:runCli --args="help"` | Show CLI commands |
-| `./gradlew :app-web:runWeb --args="--port 8080"` | Start the local web front end |
-| `./gradlew :app-cli:bench` | Run engine benchmarks |
-| `./gradlew :app-gui:jpackage -PjpackageType=DEB` | Build a Linux DEB |
-| `./gradlew :app-gui:jpackage -PjpackageType=RPM` | Build a Linux RPM |
-| `./gradlew :app-gui:jpackage -PjpackageType=MSI` | Build a Windows MSI |
-| `./gradlew :app-gui:jpackage -PjpackageType=DMG` | Build a macOS DMG |
+| `python scripts/check-build.py` | Build all modules and run checks and tests |
+| `python scripts/run.py gui` | Run the desktop application |
+| `python scripts/run.py cli --args="help"` | Show CLI commands |
+| `python scripts/run.py web --args="--port 8080"` | Start the local web front end |
+| `python scripts/gradle.py :app-cli:bench` | Run engine benchmarks |
+| `python scripts/gradle.py :app-gui:jpackage -PjpackageType=DEB` | Build a Linux DEB |
+| `python scripts/gradle.py :app-gui:jpackage -PjpackageType=RPM` | Build a Linux RPM |
+| `python scripts/gradle.py :app-gui:jpackage -PjpackageType=MSI` | Build a Windows MSI |
+| `python scripts/gradle.py :app-gui:jpackage -PjpackageType=DMG` | Build a macOS DMG |
 
 Native installers must be built on their target operating system because
 `jpackage` does not cross-compile desktop packages.

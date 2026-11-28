@@ -1,5 +1,7 @@
 package org.instagene.app.gui.tool.sequence
 
+import org.instagene.app.gui.analysis.common.DIGEST_TOOL
+import org.instagene.app.gui.analysis.common.PRIMERS_TOOL
 import org.instagene.app.gui.document.SeqDocument
 import org.instagene.app.gui.tool.feature.FeatureLabelOptions
 import org.instagene.core.enzyme.CutSite
@@ -21,13 +23,13 @@ sealed interface SequenceObject {
     }
     data class Site(val site: CutSite) : SequenceObject {
         override val name get() = site.enzyme.name
-        override val tab = "Enzyme"
+        override val tab = DIGEST_TOOL
         override val start get() = site.recognitionStart
         override val end get() = site.recognitionEnd
     }
     data class Primer(val primer: PrimerAnnotation, val preview: Boolean = false) : SequenceObject {
         override val name get() = primer.name
-        override val tab = "Primers"
+        override val tab = PRIMERS_TOOL
         override val start get() = primer.bindingStart
         override val end get() = primer.bindingEnd
     }

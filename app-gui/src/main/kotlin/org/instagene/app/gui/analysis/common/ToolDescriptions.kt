@@ -4,7 +4,7 @@ internal object ToolDescriptions {
     private val descriptions = mapOf(
         "Search" to "Pattern search with mismatches and degenerate bases",
         "Alignment" to "Multiple sequence alignment with several algorithms",
-        "Enzymes" to "Restriction enzyme analysis, methylation, and diagnostic sites",
+        ENZYME_REPORTS_TOOL to "Restriction enzyme analysis, methylation, and diagnostic sites",
         "CpG Methylation" to "CpG dinucleotide catalog, isoschizomer comparison, and island detection",
         "Assembly" to "Sequence-construction simulation: restriction, overlap assembly, cassette exchange, Golden Gate",
         "PCR / Mutagenesis" to "PCR, inverse PCR, overlap extension, and mutagenesis",

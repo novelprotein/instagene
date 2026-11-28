@@ -4,11 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>InstaGene Benchmarks</title>
+<link rel="icon" type="image/png" href="../logo.png">
 <style>
   :root { --bg: #0d1117; --fg: #c9d1d9; --border: #30363d; --accent: #58a6ff; --red: #f85149; --green: #3fb950; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; background: var(--bg); color: var(--fg); padding: 2rem; }
   h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand img { flex-shrink: 0; object-fit: contain; }
   .meta { color: #8b949e; margin-bottom: 1.5rem; font-size: 0.9rem; }
   .meta a { color: var(--accent); text-decoration: none; }
   table { width: 100%; border-collapse: collapse; margin-bottom: 2rem; }
@@ -28,7 +31,7 @@
 </style>
 </head>
 <body>
-<h1>InstaGene Performance Benchmarks</h1>
+<h1 class="brand"><img src="../logo.png" alt="" width="40" height="40">InstaGene Performance Benchmarks</h1>
 <div class="meta" id="meta">Loading...</div>
 
 <div class="chart-container">

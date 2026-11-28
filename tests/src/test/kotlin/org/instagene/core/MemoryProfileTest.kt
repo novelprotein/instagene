@@ -14,7 +14,7 @@ import kotlin.test.assertEquals
  * a research desktop. This is intentionally diagnostic rather than a brittle
  * cross-machine memory limit; run it with:
  *
- * `./gradlew :tests:test --tests '*MemoryProfileTest' -Dinstagene.memoryProfile=true -Dinstagene.heap=2g`
+ * `python scripts/gradle.py :tests:test --tests '*MemoryProfileTest' -Dinstagene.memoryProfile=true -Dinstagene.heap=2g`
  */
 class MemoryProfileTest {
     private companion object {

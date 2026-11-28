@@ -9,6 +9,7 @@ import org.instagene.core.enzyme.MethylationProfile
 import org.instagene.core.project.EditKind
 import org.instagene.core.sequence.Seq
 import org.instagene.core.sequence.SeqKind
+import org.instagene.core.sequence.SequenceIdentity
 import java.io.File
 
 /**
@@ -187,11 +188,15 @@ class SeqDocument(initial: Seq, file: File? = null) : Doc {
     }
 
     /** Records a save to [savedTo], clearing the dirty flag and updating the saved-state baseline. */
-    override fun markSaved(savedTo: File) {
+    override fun markSaved(savedTo: File) = markSaved(savedTo, seq, seq)
+
+    /** Records the snapshot actually written, including any derived file metadata. */
+    fun markSaved(savedTo: File, original: Seq, written: Seq) {
         val savedAs = file != null && file != savedTo
+        if (seq === original) seq = written
+        savedSeq = written
+        refreshDirty()
         file = savedTo
-        savedSeq = seq
-        isDirty = false
         fireEdit(if (savedAs) EditKind.SAVE_AS else EditKind.SAVE, null, null)
     }
 
@@ -264,7 +269,12 @@ class SeqDocument(initial: Seq, file: File? = null) : Doc {
 
     /** Dirty means "differs from the last saved or loaded state", not "edited at all". */
     private fun refreshDirty() {
-        isDirty = seq != savedSeq
+        isDirty = if (seq.metadata[SequenceIdentity.SEGUID_KEY] == savedSeq.metadata[SequenceIdentity.SEGUID_KEY]) {
+            seq != savedSeq
+        } else {
+            seq.copy(metadata = seq.metadata - SequenceIdentity.SEGUID_KEY) !=
+                savedSeq.copy(metadata = savedSeq.metadata - SequenceIdentity.SEGUID_KEY)
+        }
     }
 
     // -------------------------------------------------------------- selection

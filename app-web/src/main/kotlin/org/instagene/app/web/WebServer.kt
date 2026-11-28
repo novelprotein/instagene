@@ -282,17 +282,22 @@ object WebServer {
             path.endsWith(".html") -> "text/html"
             path.endsWith(".css") -> "text/css"
             path.endsWith(".js") -> "application/javascript"
+            path.endsWith(".png") -> "image/png"
             else -> "application/octet-stream"
         }
-        respond(exchange, 200, resource.readText(), type)
+        val contentType = if (type.startsWith("text/") || type == "application/javascript") "$type; charset=utf-8" else type
+        respond(exchange, 200, resource.readBytes(), contentType)
     }
 
     private fun respondJson(exchange: HttpExchange, status: Int, body: String) =
         respond(exchange, status, body, "application/json")
 
     private fun respond(exchange: HttpExchange, status: Int, body: String, contentType: String) {
-        val bytes = body.toByteArray(Charsets.UTF_8)
-        exchange.responseHeaders.add("Content-Type", "$contentType; charset=utf-8")
+        respond(exchange, status, body.toByteArray(Charsets.UTF_8), "$contentType; charset=utf-8")
+    }
+
+    private fun respond(exchange: HttpExchange, status: Int, bytes: ByteArray, contentType: String) {
+        exchange.responseHeaders.add("Content-Type", contentType)
         exchange.sendResponseHeaders(status, bytes.size.toLong())
         exchange.responseBody.use { it.write(bytes) }
     }

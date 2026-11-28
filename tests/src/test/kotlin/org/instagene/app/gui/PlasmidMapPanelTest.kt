@@ -4,6 +4,7 @@
 import org.instagene.app.gui.document.SeqDocument
 import org.instagene.app.gui.theme.Palette
 import org.instagene.app.gui.tool.feature.FeatureLabelChoice
+import org.instagene.app.gui.tool.map.CircularMapLayout
 import org.instagene.app.gui.tool.map.MapExportOptions
 import org.instagene.app.gui.tool.map.MapPreset
 import org.instagene.app.gui.tool.map.PlasmidMapPanel
@@ -28,6 +29,7 @@ import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -1209,6 +1211,95 @@ class PlasmidMapPanelTest {
             }
 
             assertTrue(map.featureLabelHitCenterForTest(targetName) != null, "clipped repaint should not erase label hit targets")
+        }
+    }
+
+    @Test
+    fun denseCircularMapKeepsEveryLabelThroughViewportChanges() = SwingUtilities.invokeAndWait {
+        val image = BufferedImage(640, 480, BufferedImage.TYPE_INT_ARGB)
+        for (count in listOf(200, 1_000)) {
+            val features = List(count) { index ->
+                Feature("dense-feature-$index", type = if (index % 2 == 0) "CDS" else "promoter",
+                    start = index * 20, end = index * 20 + 10)
+            }
+            val doc = SeqDocument(circular.copy(bases = "ACGT".repeat(count * 5), features = features))
+            val map = PlasmidMapPanel(doc)
+            fun paintViewport() {
+                val position = map.viewportPositionForTest()
+                val graphics = image.createGraphics()
+                try {
+                    graphics.clip = Rectangle(0, 0, image.width, image.height)
+                    graphics.translate(-position.x, -position.y)
+                    map.canvasForTest().paint(graphics)
+                } finally {
+                    graphics.dispose()
+                }
+            }
+            fun measure(action: () -> Unit): Long {
+                val start = System.nanoTime()
+                action()
+                return (System.nanoTime() - start) / 1_000_000
+            }
+            val first = measure {
+                map.setSize(640, 480)
+                map.doLayout()
+                paintViewport()
+            }
+            val fittedLayout = map.circularLayoutForTest()
+            map.doLayout()
+            paintViewport()
+            assertSame(fittedLayout, map.circularLayoutForTest())
+
+            val fittedRenderCount = map.staticMapRenderCountForTest()
+            val zoom = measure {
+                map.setZoomPercent(200)
+                paintViewport()
+            }
+            if (count == 1_000) {
+                assertEquals(fittedRenderCount, map.staticMapRenderCountForTest(), "Oversized layers must paint without a raster")
+            }
+            val scroll = measure {
+                repeat(3) {
+                    val point = map.viewportPositionForTest()
+                    map.setViewportPositionForTest(point.x, point.y + 20)
+                    paintViewport()
+                }
+            }
+            val scrolledLayout = map.circularLayoutForTest()
+            val selection = measure {
+                repeat(3) {
+                    doc.select(it, it + 2)
+                    paintViewport()
+                }
+            }
+            assertSame(scrolledLayout, map.circularLayoutForTest())
+            val labels = checkNotNull(scrolledLayout).texts.filter { it.kind == CircularMapLayout.Kind.FEATURE }
+            assertEquals(count, labels.size)
+            val bounds = labels.map { it.bounds }.sortedBy { it.y }
+            for ((index, firstBounds) in bounds.withIndex()) {
+                for (next in index + 1 until bounds.size) {
+                    if (bounds[next].y >= firstBounds.y + firstBounds.height) break
+                    assertFalse(firstBounds.intersects(bounds[next]))
+                }
+            }
+            val visible = map.featureLabelAlphasForTest().entries.first { it.value >= 0.18f }.key
+            assertTrue(map.featureLabelHitCenterForTest(visible) != null)
+            println("Circular map ($count features), ms: first=$first zoom=$zoom scroll=$scroll selection=$selection")
+
+            if (count == 200) {
+                val cdsChoice = (0 until map.featureLabelMode.itemCount).map(map.featureLabelMode::getItemAt)
+                    .first { it.featureType == "CDS" }
+                map.featureLabelMode.selectedItem = cdsChoice
+                paintViewport()
+                fun featureLabels() = checkNotNull(map.circularLayoutForTest()).texts
+                    .filter { it.kind == CircularMapLayout.Kind.FEATURE }
+                assertEquals(features.filter { it.type == "CDS" }.toSet(), featureLabels().map { it.feature }.toSet())
+                val updated = features.first().copy(name = "renamed-feature")
+                assertTrue(doc.mutate("rename feature") { it.copy(features = listOf(updated) + features.drop(1)) })
+                paintViewport()
+                assertTrue(featureLabels().any { it.fullText == updated.name })
+                assertFalse(featureLabels().any { it.fullText == features.first().name })
+            }
         }
     }
 

@@ -1,5 +1,8 @@
 package org.instagene.app.gui.menu
 
+import org.instagene.app.gui.analysis.common.DIGEST_TOOL
+import org.instagene.app.gui.analysis.common.PRIMERS_TOOL
+
 import org.instagene.app.gui.document.SeqDocument
 import org.instagene.app.gui.tool.sequence.SequenceView
 import org.instagene.core.sequence.SeqKind
@@ -82,8 +85,8 @@ class ViewMenu(
     /** Navigation to each of the main tool tabs below the sequence editor. */
     private fun createPanelsMenu(): JMenu = JMenu("Panels").apply {
         listOf(
-            "Info", "Map", "Sequence", "Features", "Primers", "Library",
-            "Analysis", "History", "Enzyme",
+            "Info", "Map", "Sequence", "Features", "Library",
+            "Analysis", "History", PRIMERS_TOOL, DIGEST_TOOL,
         ).forEach { name ->
             add(JMenuItem(name).apply {
                 addActionListener { onSelectToolTab?.invoke(name) }

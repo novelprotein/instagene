@@ -18,6 +18,11 @@ jobs:
     name: Validate release tag
     runs-on: ubuntu-latest
     steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Check out repository
         uses: actions/checkout@v6
         with:
@@ -26,18 +31,7 @@ jobs:
       - name: Validate tag and project version
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
-        run: |
-          set -euo pipefail
-          echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || {
-            echo "Release must use a semantic version tag like v0.0.4: $TAG" >&2
-            exit 1
-          }
-          version="${TAG#v}"
-          expected="$(sed -n 's/^instagene.version=//p' gradle.properties)"
-          test "$version" = "$expected" || {
-            echo "Release tag $TAG does not match gradle.properties version $expected" >&2
-            exit 1
-          }
+        run: python scripts/release.py validate
 
   linux:
     name: Linux (deb, rpm, app-image, CLI dist)
@@ -47,6 +41,11 @@ jobs:
       matrix:
         pkg: [DEB, RPM, APP_IMAGE]
     steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Check out repository
         uses: actions/checkout@v6
         with:
@@ -60,16 +59,16 @@ jobs:
 
       - name: Install rpm build tools
         if: ${{ matrix.pkg == 'RPM' }}
-        run: sudo apt-get update && sudo apt-get install -y rpm
+        run: python scripts/workflow.py install-linux-tool rpm
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
       - name: Run all checks
-        run: ./gradlew build --console=plain
+        run: python scripts/check-build.py
 
       - name: Build installer
-        run: ./gradlew :app-gui:jpackage "-PjpackageType=${{ matrix.pkg }}" --console=plain
+        run: python scripts/gradle.py :app-gui:jpackage "-PjpackageType=${{ matrix.pkg }}"
 
       - name: Upload installer
         if: ${{ matrix.pkg != 'APP_IMAGE' }}
@@ -81,7 +80,7 @@ jobs:
 
       - name: Build app-image zip fallback
         if: ${{ matrix.pkg == 'APP_IMAGE' }}
-        run: ./gradlew :app-gui:jpackageAppImageZip "-PjpackageType=APP_IMAGE" --console=plain
+        run: python scripts/gradle.py :app-gui:jpackageAppImageZip "-PjpackageType=APP_IMAGE"
 
       - name: Upload app-image zip
         if: ${{ matrix.pkg == 'APP_IMAGE' }}
@@ -96,6 +95,11 @@ jobs:
     needs: validate
     runs-on: ubuntu-latest
     steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Check out repository
         uses: actions/checkout@v6
         with:
@@ -111,17 +115,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Build and verify runnable GUI JAR
-        run: ./gradlew :app-gui:verifyStandaloneJar --console=plain
+        run: python scripts/gradle.py :app-gui:verifyStandaloneJar
 
       - name: Smoke-test the GUI entry point
-        shell: bash
-        run: |
-          set +e
-          output=$(java -Djava.awt.headless=true -jar app-gui/build/distributions/instagene-gui.jar 2>&1)
-          status=$?
-          set -e
-          test "$status" -eq 2
-          grep -F "No display available" <<< "$output"
+        run: python scripts/smoke.py jar
 
       - name: Upload runnable GUI JAR
         uses: actions/upload-artifact@v5
@@ -135,6 +132,11 @@ jobs:
     needs: validate
     runs-on: ubuntu-latest
     steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Check out repository
         uses: actions/checkout@v6
 
@@ -148,7 +150,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Build CLI distribution
-        run: ./gradlew :app-cli:distZip --console=plain
+        run: python scripts/gradle.py :app-cli:distZip
 
       - name: Upload CLI distribution
         uses: actions/upload-artifact@v5
@@ -175,6 +177,11 @@ jobs:
             binary: app-cli/build/native/nativeCompile/instagene
     runs-on: ${{ matrix.os }}
     steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Check out repository
         uses: actions/checkout@v6
 
@@ -186,7 +193,7 @@ jobs:
 
       - name: Install Linux native-image prerequisites
         if: ${{ runner.os == 'Linux' }}
-        run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
+        run: python scripts/workflow.py install-linux-tool zlib1g-dev
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -194,28 +201,15 @@ jobs:
           gradle-home-cache-cleanup: true
 
       - name: Build native CLI image
-        run: ./gradlew :app-cli:nativeCompile --no-configuration-cache --console=plain
+        run: python scripts/gradle.py :app-cli:nativeCompile --no-configuration-cache
 
       - name: Smoke-test native CLI (Linux/macOS)
         if: ${{ runner.os != 'Windows' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          binary=./${{ matrix.binary }}
-          test -x "$binary"
-          "$binary" --help >/tmp/instagene-native-help.txt
-          "$binary" --version | grep -Fx 'InstaGene 0.0.4'
+        run: python scripts/smoke.py native "${{ matrix.binary }}"
 
       - name: Smoke-test native CLI (Windows)
         if: ${{ runner.os == 'Windows' }}
-        shell: pwsh
-        run: |
-          $binary = "${{ matrix.binary }}"
-          if (-not (Test-Path $binary)) { throw "Missing native CLI: $binary" }
-          & $binary --help | Out-File "$env:RUNNER_TEMP/instagene-native-help.txt"
-          if ($LASTEXITCODE -ne 0) { throw "Native --help failed: $LASTEXITCODE" }
-          $version = & $binary --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne 'InstaGene 0.0.4') { throw "Unexpected native version: $version" }
+        run: python scripts/smoke.py native "${{ matrix.binary }}"
 
       - name: Upload native CLI image
         uses: actions/upload-artifact@v5
@@ -229,6 +223,11 @@ jobs:
     needs: validate
     runs-on: windows-latest
     steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Check out repository
         uses: actions/checkout@v6
         with:
@@ -244,49 +243,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Build installer
-        run: ./gradlew :app-gui:jpackage "-PjpackageType=MSI" --console=plain
+        run: python scripts/gradle.py :app-gui:jpackage "-PjpackageType=MSI"
 
       - name: Verify installed file association
-        shell: pwsh
-        run: |
-          $msi = (Get-ChildItem app-gui/build/jpackage/dist/*.msi | Select-Object -First 1).FullName
-          $log = Join-Path $env:RUNNER_TEMP "instagene-msi.log"
-          $install = Start-Process msiexec.exe -ArgumentList "/i", $msi, "/qn", "/norestart", "/l*v", $log -Wait -PassThru
-          if ($install.ExitCode -ne 0) { Get-Content $log; throw "MSI installation failed: $($install.ExitCode)" }
-          $uninstallKey = Get-ChildItem @(
-            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
-            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
-          ) -ErrorAction SilentlyContinue |
-            Get-ItemProperty -ErrorAction SilentlyContinue |
-            Where-Object { $_.DisplayName -eq 'InstaGene' } |
-            Select-Object -First 1
-          if ($null -eq $uninstallKey -or [string]::IsNullOrWhiteSpace($uninstallKey.InstallLocation)) {
-            throw "MSI did not register an InstaGene install location"
-          }
-          $executable = Join-Path $uninstallKey.InstallLocation 'InstaGene.exe'
-          if (-not (Test-Path $executable)) { throw "Missing installed executable: $executable" }
-          $shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\InstaGene\InstaGene.lnk'
-          if (-not (Test-Path $shortcut)) { throw "Missing Start Menu shortcut: $shortcut" }
-          $extensions = @('.fa', '.fasta', '.fna', '.fas', '.seq', '.gb', '.gbk', '.genbank', '.ape', '.gff', '.gff3', '.embl', '.ena', '.swiss', '.sprot', '.dat', '.aln', '.clustal', '.afa', '.msa', '.sto', '.stockholm', '.phy', '.phylip', '.ph')
-          foreach ($extension in $extensions) {
-            $association = Get-ItemProperty "Registry::HKEY_CURRENT_USER\Software\Classes\$extension" -ErrorAction SilentlyContinue
-            if ($null -eq $association -or [string]::IsNullOrWhiteSpace($association.'(default)')) {
-              throw "File association was not registered for $extension"
-            }
-            $openCommand = Get-ItemPropertyValue "Registry::HKEY_CURRENT_USER\Software\Classes\$($association.'(default)')\shell\open\command" -Name '(default)' -ErrorAction SilentlyContinue
-            if ([string]::IsNullOrWhiteSpace($openCommand) -or $openCommand -notmatch 'InstaGene\.exe') {
-              throw "File association for $extension has no InstaGene open command"
-            }
-          }
-          $sample = Join-Path $env:RUNNER_TEMP 'instagene-association-smoke.fa'
-          Set-Content -Path $sample -Value ">smoke`nACGT" -NoNewline
-          Start-Process $sample
-          Start-Sleep -Seconds 3
-          $launched = Get-Process -Name 'InstaGene' -ErrorAction SilentlyContinue
-          if ($null -eq $launched) { throw "Opening a FASTA file did not launch InstaGene" }
-          $launched | Stop-Process -Force
-          $uninstall = Start-Process msiexec.exe -ArgumentList "/x", $msi, "/qn", "/norestart" -Wait -PassThru
-          if ($uninstall.ExitCode -ne 0) { throw "MSI uninstall failed: $($uninstall.ExitCode)" }
+        run: python scripts/smoke.py msi
 
       - name: Upload installer
         uses: actions/upload-artifact@v5
@@ -300,6 +260,11 @@ jobs:
     needs: validate
     runs-on: macos-latest
     steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Check out repository
         uses: actions/checkout@v6
         with:
@@ -315,29 +280,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Build installer
-        run: ./gradlew :app-gui:jpackage "-PjpackageType=DMG" --console=plain --info --stacktrace
+        run: python scripts/gradle.py :app-gui:jpackage "-PjpackageType=DMG" --info --stacktrace
 
       - name: Smoke-test DMG
-        shell: bash
-        run: |
-          set -euo pipefail
-          dmg=$(ls app-gui/build/jpackage/dist/*.dmg | head -1)
-          echo "Found DMG: $dmg"
-          mount_point=$(mktemp -d /tmp/instagene-dmg.XXXXXX)
-          mounted=0
-          cleanup() {
-            if [ "$mounted" -eq 1 ]; then hdiutil detach "$mount_point" -quiet || true; fi
-            rm -rf "$mount_point"
-          }
-          trap cleanup EXIT
-          hdiutil attach "$dmg" -mountpoint "$mount_point" -nobrowse -quiet
-          mounted=1
-          app="$mount_point/InstaGene.app"
-          test -d "$app"
-          test -f "$app/Contents/MacOS/InstaGene"
-          plutil -extract CFBundleDocumentTypes xml1 -o /dev/null "$app/Contents/Info.plist"
-          plutil -p "$app/Contents/Info.plist" > "$RUNNER_TEMP/instagene-info-plist.txt"
-          grep -q 'fa' "$RUNNER_TEMP/instagene-info-plist.txt"
+        run: python scripts/smoke.py dmg
 
       - name: Upload installer
         uses: actions/upload-artifact@v5
@@ -351,6 +297,11 @@ jobs:
     needs: validate
     runs-on: ubuntu-latest
     steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Check out repository
         uses: actions/checkout@v6
         with:
@@ -366,7 +317,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Build engine sources jar
-        run: ./gradlew :engine:sourcesJar --console=plain
+        run: python scripts/gradle.py :engine:sourcesJar
 
       - name: Upload sources jar
         uses: actions/upload-artifact@v5
@@ -380,6 +331,14 @@ jobs:
     needs: [validate, linux, linux-cli, native-cli, windows, macos, gui-jar, engine-sources]
     runs-on: ubuntu-latest
     steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Download all artifacts
         uses: actions/download-artifact@v5
         with:
@@ -387,16 +346,10 @@ jobs:
           merge-multiple: true
 
       - name: Compute checksums
-        run: |
-          cd artifacts
-          sha256sum * > sha256sums.txt
+        run: python scripts/release.py checksums artifacts
 
       - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
-        run: |
-          gh release create "$TAG" artifacts/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "InstaGene $TAG" \
-            --notes "Installers and distributions for InstaGene $TAG. See README.md for consumption of the \`instagene-engine\` library from GitHub Packages."
+        run: python scripts/release.py publish artifacts

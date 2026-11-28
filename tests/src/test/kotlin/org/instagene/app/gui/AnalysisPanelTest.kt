@@ -24,6 +24,7 @@ import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.swing.*
+import javax.swing.tree.DefaultMutableTreeNode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -34,7 +35,7 @@ class AnalysisPanelTest {
         val panel = AnalysisPanel(SeqDocument(Seq("sample", "GAATTCATGGCCTAAGCTT")), {}, { _, _ -> })
         assertEquals(
             listOf(
-                "Search", "Alignment", "Repeats / Dot Plot", "Enzymes", "CpG Methylation", "Assembly", "PCR / Mutagenesis", "Translation / Structure",
+                "Search", "Alignment", "Repeats / Dot Plot", "Enzyme Reports", "CpG Methylation", "Assembly", "PCR / Mutagenesis", "Translation / Structure",
                 "Virtual Gel", "Calculators", "NCBI / BLAST", "Chromatogram",
                 "CRISPR / gRNA", "Sanger Alignment", "Primer Thermo", "Plasmid DB", "Site Domestication",
                 "Statistics / Graphs",
@@ -43,14 +44,37 @@ class AnalysisPanelTest {
         )
         panel.selectTool("Virtual Gel")
         assertEquals("Virtual Gel", panel.selectedTool())
-        val tabGroups = descendants(panel, JTabbedPane::class.java)
-        assertTrue(
-            tabGroups.any { tabs ->
-                (0 until tabs.tabCount).map(tabs::getTitleAt) ==
-                    listOf("Search & Find", "Sequence Analysis", "Cloning & Design", "PCR & Sequencing", "Utilities")
-            },
-            "analysis navigation must be represented by standard grouped tabs",
+        val navigation = descendants(panel, JTree::class.java).single { it.name == "analysisToolNavigation" }
+        val groups = (navigation.model.root as DefaultMutableTreeNode).children().toList()
+            .map { it as DefaultMutableTreeNode }
+        assertEquals(
+            listOf("Find & Compare", "Inspect Sequence", "Design & Clone", "Verify Results", "References & Utilities"),
+            groups.map { it.toString() },
         )
+        assertEquals(panel.toolNames().sorted(), groups.flatMap { it.children().toList().map(Any::toString) }.sorted())
+        assertEquals("Virtual Gel", navigation.lastSelectedPathComponent.toString())
+    }
+
+    @Test
+    fun filteringKeepsToolStateAndFileHandoffsRevealTheirDestination() = onEdt {
+        val panel = AnalysisPanel(SeqDocument(Seq("sample", "ACGTACGT")), {}, { _, _ -> })
+        panel.selectTool("Search")
+        val filter = descendants(panel, JTextField::class.java).single { it.name == "analysisToolFilter" }
+        val pattern = descendants(panel, JTextField::class.java).single { it.name == "analysisSearchPattern" }
+        val navigation = descendants(panel, JTree::class.java).single { it.name == "analysisToolNavigation" }
+        pattern.text = "ACGT"
+        filter.text = "verify results"
+        assertEquals(listOf("Verify Results", "Virtual Gel", "Chromatogram", "Sanger Alignment"),
+            (0 until navigation.rowCount).map { navigation.getPathForRow(it).lastPathComponent.toString() })
+        assertEquals("Search", panel.selectedTool())
+        filter.text = "no matching analysis"
+        assertTrue(descendants(panel, JLabel::class.java).any { it.text == "No tools match" && it.isVisible })
+        panel.showAlignment(listOf(Seq("one", "ACGT"), Seq("two", "ACGA")))
+        assertEquals("", filter.text)
+        assertEquals("Alignment", navigation.lastSelectedPathComponent.toString())
+        panel.selectTool("Search")
+        assertTrue(pattern === descendants(panel, JTextField::class.java).single { it.name == "analysisSearchPattern" })
+        assertEquals("ACGT", pattern.text)
     }
 
     @Test

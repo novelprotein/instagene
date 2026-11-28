@@ -8,6 +8,7 @@ import org.instagene.app.gui.prefs.Prefs
 import org.instagene.core.io.SeqFormat
 import org.instagene.core.io.SeqIO
 import org.instagene.core.sequence.Seq
+import org.instagene.core.sequence.SequenceIdentity
 import java.awt.event.KeyEvent
 import java.io.File
 import javax.swing.*
@@ -31,9 +32,11 @@ class FileMenu(
     private val onCloseTab: () -> Unit = {},
     private val onExit: () -> Unit = {},
     private val onTitleChanged: () -> Unit = {},
+    private val commitSequenceEditors: (SeqDocument) -> Boolean = { true },
 ) {
 
     private val recentMenu = JMenu("Open Recent")
+    private var sequenceSaveInProgress = false
 
     init {
         prefs.addListener { rebuildRecentMenu() }
@@ -206,6 +209,7 @@ class FileMenu(
     }
 
     fun saveFile() {
+        if (!prepareSequenceSave()) return
         val file = doc.file
         if (file != null) {
             writeToFile(file)
@@ -215,6 +219,7 @@ class FileMenu(
     }
 
     fun saveFileAs() {
+        if (!prepareSequenceSave()) return
         val seqDoc = doc as? SeqDocument
         if (seqDoc == null) {
             saveTextAs()
@@ -280,25 +285,50 @@ class FileMenu(
 
     /** Saves the document to [file] on a background thread, then marks it saved on the EDT. */
     fun saveToFile(file: File) {
+        if (!prepareSequenceSave()) return
+        val seqDoc = doc as? SeqDocument
+        val snapshot = seqDoc?.seq
+        val format = SeqIO.formatOf(file)
+        if (snapshot != null) sequenceSaveInProgress = true
         Thread {
             try {
-                val seqDoc = doc as? SeqDocument
                 val textDoc = doc as? TextDocument
+                val written = snapshot?.let { sequenceForSave(it, format) }
                 when {
-                    seqDoc != null -> SeqIO.write(file, seqDoc.seq)
+                    written != null -> SeqIO.write(file, written, format)
                     textDoc != null -> file.writeText(textDoc.text)
                     else -> throw IllegalStateException("Unknown document type")
                 }
                 SwingUtilities.invokeLater {
-                    doc.markSaved(file)
+                    sequenceSaveInProgress = false
+                    if (seqDoc != null && snapshot != null && written != null) {
+                        seqDoc.markSaved(file, snapshot, written)
+                    } else {
+                        doc.markSaved(file)
+                    }
                     updateTitle()
                 }
             } catch (e: Exception) {
                 SwingUtilities.invokeLater {
+                    sequenceSaveInProgress = false
                     JOptionPane.showMessageDialog(frame, "Error saving file: ${e.message}", "Error", JOptionPane.ERROR_MESSAGE)
                 }
             }
         }.start()
+    }
+
+    private fun prepareSequenceSave(): Boolean {
+        val sequence = doc as? SeqDocument ?: return true
+        return !sequenceSaveInProgress && commitSequenceEditors(sequence)
+    }
+
+    private fun sequenceForSave(seq: Seq, format: SeqFormat): Seq {
+        val key = SequenceIdentity.SEGUID_KEY
+        val identity = when (format) {
+            SeqFormat.GENBANK, SeqFormat.EMBL, SeqFormat.SWISS_PROT -> SequenceIdentity.seguidV2(seq)
+            else -> null
+        }
+        return seq.copy(metadata = if (identity == null) seq.metadata - key else seq.metadata + (key to identity))
     }
 
     /**

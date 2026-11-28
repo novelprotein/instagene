@@ -32,6 +32,7 @@ class InstaGeneWindow(
     val content: InstaGeneContent
 
     init {
+        ApplicationIcons.install(this)
         defaultCloseOperation = DO_NOTHING_ON_CLOSE
         addWindowListener(object : WindowAdapter() {
             override fun windowClosing(e: WindowEvent) {

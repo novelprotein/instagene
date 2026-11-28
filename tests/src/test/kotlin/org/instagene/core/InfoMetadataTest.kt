@@ -11,6 +11,78 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class InfoMetadataTest {
+    @Test
+    fun featureCitationsAndReferenceNumbersSurviveDeletionAndFlatFileRoundTrips() {
+        val imported = Seq(
+            bases = "ACGTACGT",
+            features = listOf(
+                Feature("duplicate", start = 0, end = 3, qualifiers = mapOf("citation" to listOf("[2]", "[9]"))),
+                Feature("duplicate", start = 4, end = 8),
+            ),
+            recordMetadata = SequenceRecordMetadata(
+                references = listOf(SequenceReference("2 (bases 1 to 3)", title = "Imported")),
+                freeformReferences = listOf("Legacy citation"),
+            ),
+        )
+        val added = ReferenceCitations.add(imported, SequenceReference(title = "New citation"), setOf(1))
+        val entries = ReferenceCitations.entries(added)
+        assertEquals(listOf(2, 10, 11), entries.map { it.number })
+        assertEquals(setOf(1), ReferenceCitations.citedFeatures(added, entries.last()))
+        for (restored in listOf(GenBank.parse(GenBank.write(added)), Embl.parse(Embl.write(added)))) {
+            assertEquals(entries, ReferenceCitations.entries(restored))
+            assertEquals(listOf("[2]", "[9]"), restored.features[0].qualifiers["citation"])
+            assertEquals(listOf("[11]"), restored.features[1].qualifiers["citation"])
+            val removed = ReferenceCitations.remove(restored, 2)
+            assertEquals(null, removed.features[1].qualifiers["citation"])
+            val reopened = GenBank.parse(GenBank.write(removed))
+            assertEquals(12, ReferenceCitations.entries(
+                ReferenceCitations.add(reopened, SequenceReference(title = "Next citation")),
+            ).last().number)
+        }
+    }
+    @Test
+    fun seguidV2MatchesPublishedChecksumsAndCanonicalizesStrandsAndRotations() {
+        val single = MoleculeProperties(strandedness = Strandedness.SINGLE)
+        val duplex = Seq(bases = "TATGCCAA")
+        val circular = duplex.withTopology(Topology.CIRCULAR)
+        val examples = listOf(
+            Seq(bases = "AT", molecule = single) to "lsseguid=Ax_RG6hzSrMEEWoCO1IWMGska-4",
+            Seq(bases = "TTTA", topology = Topology.CIRCULAR, molecule = single) to "csseguid=ot6JPLeAeMmfztW1736Kc6DAqlo",
+            duplex to "ldseguid=p88RYs41n0NTej4htM1fJAWI1ME",
+            circular to "cdseguid=dUxN7YQyVInv3oDcvz8ByupL44A",
+        )
+        for ((seq, expected) in examples) {
+            val value = requireNotNull(SequenceIdentity.seguidV2Value(seq))
+            assertEquals(expected.replace('=', ' '), value.toString())
+            assertEquals(expected, value.toStandardString())
+            assertEquals(expected, SequenceIdentity.seguidV2(seq))
+        }
+        assertEquals(SequenceIdentity.seguidV2(duplex), SequenceIdentity.seguidV2(duplex.reverseComplement()))
+        assertEquals(SequenceIdentity.seguidV2(circular), SequenceIdentity.seguidV2(circular.copy(bases = "GCCAATAT")))
+        assertEquals(SequenceIdentity.seguidV2(circular), SequenceIdentity.seguidV2(circular.reverseComplement()))
+        assertEquals(null, SequenceIdentity.seguidV2(Seq()))
+        assertEquals(null, SequenceIdentity.seguidV2(Seq(bases = "ACGT-")))
+    }
+
+    @Test
+    fun metadataFormatsRoundTripExplicitKindNameAndBothIdentifiers() {
+        listOf(Seq(bases = "RYSWKMBDHVN"), Seq(bases = "ACGT", kind = SeqKind.PROTEIN)).forEach { original ->
+            val legacy = SequenceIdentity.cdseguid(original)
+            val checksum = SequenceIdentity.seguidV2(original)
+            val record = original.copy(
+                name = "Long name with spaces; example",
+                metadata = mapOf(SequenceIdentity.SEGUID_KEY to requireNotNull(checksum)),
+            ).withUniqueIdentifier(legacy)
+            listOf(GenBank.parse(GenBank.write(record)), Embl.parse(Embl.write(record))).forEach { restored ->
+                assertEquals(record.name, restored.name)
+                assertEquals(record.kind, restored.kind)
+                assertEquals(record.molecule.strandedness, restored.molecule.strandedness)
+                assertEquals(checksum, restored.metadata[SequenceIdentity.SEGUID_KEY])
+                assertEquals(legacy, restored.uniqueIdentifier)
+                assertTrue(SequenceIdentity.verify(restored))
+            }
+        }
+    }
 
     @Test
     fun newRecordsStayUnattributedButImportedReferenceAuthorsProvideAttribution() {

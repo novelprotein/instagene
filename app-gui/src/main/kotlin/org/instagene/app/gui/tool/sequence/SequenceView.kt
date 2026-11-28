@@ -22,6 +22,7 @@ class SequenceView(initial: SeqDocument) : JComponent(), Scrollable, ThemeRefres
             field = value
             value?.addListener { selectedFeature = (value.selected as? SequenceObject.Annotation)?.feature; repaint() }
         }
+    internal var onContextAction: ((SequenceContextTarget, SequenceContextAction) -> Unit)? = null
     private var docListener: SeqDocument.Listener? = null
     private var cachedSeqIdentity: Any? = null
     private var cachedGcPct = Double.NaN
@@ -466,29 +467,43 @@ class SequenceView(initial: SeqDocument) : JComponent(), Scrollable, ThemeRefres
     }
     private fun popup(e: MouseEvent) {
         val item = hitAt(e.x, e.y)?.item
-        if (item != null) interaction?.select(item)
-        JPopupMenu().apply {
+        val source = doc
+        val sequence = source.seq
+        fun current() = doc === source && doc.seq === sequence
+        val feature = (item as? SequenceObject.Annotation)?.feature
+        val menu = JPopupMenu().apply {
             if (item != null) {
-                add(ContextMenus.item("Open in ${item.tab}", "Open this annotation, restriction site, or primer in its tool.") {
-                    interaction?.openSelected()
-                })
+                if (feature == null || onContextAction == null) {
+                    add(ContextMenus.item("Open in ${item.tab}", "Open this item in its tool.") {
+                        if (current()) {
+                            interaction?.select(item)
+                            interaction?.openSelected()
+                        }
+                    })
+                }
                 add(ContextMenus.item("Select feature bases", "Select the bases covered by this item.") {
-                    if (interaction != null) interaction?.selectBases() else doc.select(item.start, item.end)
+                    if (current()) doc.select(item.start, item.end.coerceAtMost(sequence.length))
                 })
                 add(ContextMenus.item("Copy feature bases", "Copy the bases covered by this item.") {
-                    ContextMenus.copyToClipboard(doc.seq.sub(item.start, item.end.coerceAtMost(doc.seq.length)))
+                    if (current()) ContextMenus.copyToClipboard(sequence.sub(item.start, item.end.coerceAtMost(sequence.length)))
                 })
                 addSeparator()
             }
-            add(ContextMenus.item("Select All Bases", "Select the entire sequence.", doc.seq.length > 0) { doc.selectAll() })
-            add(ContextMenus.item("Copy Selected Bases", "Copy the current base selection.", doc.hasSelection) { copySelection() })
+            add(ContextMenus.item("Select All Bases", "Select the entire sequence.", doc.seq.length > 0) {
+                if (current()) doc.selectAll()
+            })
+            add(ContextMenus.item("Copy Selected Bases", "Copy the current base selection.", doc.hasSelection) {
+                if (current()) copySelection()
+            })
             add(ContextMenus.item("Copy Entire Sequence", "Copy the complete sequence.", doc.seq.length > 0) {
-                ContextMenus.copyToClipboard(doc.seq.bases)
+                if (current()) ContextMenus.copyToClipboard(sequence.bases)
             })
             add(ContextMenus.item("Clear Base Selection", "Place the caret at the end of the current selection.", doc.hasSelection) {
-                doc.moveCaret(doc.caret)
+                if (current()) doc.moveCaret(doc.caret)
             })
-        }.show(this, e.x, e.y)
+            if (item == null || feature != null) addSequenceContextActions(doc, feature, onAction = onContextAction)
+        }
+        if (isShowing) menu.show(this, e.x, e.y) else componentPopupMenu = menu
     }
     override fun getToolTipText(event: MouseEvent): String {
         return when (val item = hitAt(event.x, event.y)?.item) {

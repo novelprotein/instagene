@@ -1,5 +1,7 @@
 # InstaGene
 
+<img src="app-gui/src/native-package/icons/logo.png" alt="InstaGene logo" width="96" height="96">
+
 [![CI](https://github.com/novelprotein/instagene/actions/workflows/ci.yml/badge.svg)](https://github.com/novelprotein/instagene/actions/workflows/ci.yml)
 ![Version](https://img.shields.io/badge/version-0.0.4-blue)
 ![Java](https://img.shields.io/badge/Java-21+-orange)
@@ -40,18 +42,18 @@ source builds.
 ~~~bash
 git clone https://github.com/novelprotein/instagene.git
 cd instagene
-./gradlew build
+python scripts/check-build.py
 ~~~
 
 Run the front ends directly:
 
 ~~~bash
-./gradlew :app-gui:runGui
-./gradlew :app-cli:runCli --args="help"
-./gradlew :app-web:runWeb --args="--port 8080"
+python scripts/run.py gui
+python scripts/run.py cli --args="help"
+python scripts/run.py web --args="--port 8080"
 ~~~
 
-On Windows, use `gradlew.bat`.
+Use the same Python commands on Windows, macOS, and Linux.
 
 ## Project layout
 
@@ -67,7 +69,7 @@ The engine must not depend on the front ends, and front ends do not depend on
 one another. Check the boundary with:
 
 ~~~bash
-./gradlew verifySeparation
+python scripts/gradle.py verifySeparation
 ~~~
 
 ## Highlights
@@ -88,9 +90,9 @@ one another. Check the boundary with:
 ## Useful commands
 
 ~~~bash
-./gradlew :app-gui:verifyStandaloneJar
+python scripts/gradle.py :app-gui:verifyStandaloneJar
 java -Xmx8g -jar app-gui/build/distributions/instagene-gui.jar
-./gradlew :app-cli:bench
+python scripts/gradle.py :app-cli:bench
 mkdocs build --strict --site-dir site
 ~~~
 

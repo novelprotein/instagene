@@ -89,11 +89,21 @@ object Embl {
                     val key = comment.substringBefore('=', "")
                     if (key.startsWith("IG_") && comment.contains('=')) {
                         val value = comment.substringAfter('=').trim()
-                        if (key == "IG_REFURL" && currentReference != null) {
-                            currentReference = currentReference.copy(sourceUrl = value)
+                        if (currentReference != null && key in setOf("IG_REFURL", "IG_REFHDR", "IG_MEDLINE")) {
+                            currentReference = when (key) {
+                                "IG_REFURL" -> currentReference.copy(sourceUrl = value)
+                                "IG_REFHDR" -> currentReference.copy(reference = value)
+                                else -> currentReference.copy(medLine = value)
+                            }
                         } else {
-                            metadata[key] = value
-                            headerFields += RecordHeaderField(key, value)
+                            val metadataKey = when (key) {
+                                "IG_NCBI_URL" -> "ONLINE_URL"
+                                "IG_NCBI_ACC" -> "ONLINE_ACCESSION"
+                                "IG_CDSEGUID" -> "CDSEGUID"
+                                else -> key
+                            }
+                            metadata[metadataKey] = value
+                            headerFields += RecordHeaderField(metadataKey, value)
                         }
                     } else {
                         comments += comment
@@ -109,7 +119,7 @@ object Embl {
                     authors = line.drop(5).trim().trimEnd(';'),
                 )
                 line.startsWith("RT   ") -> currentReference = (currentReference ?: SequenceReference()).copy(
-                    title = line.drop(5).trim().trim(';', '"'),
+                    title = line.drop(5).trim().removeSuffix(";").removeSurrounding("\""),
                 )
                 line.startsWith("RL   ") -> currentReference = (currentReference ?: SequenceReference()).copy(
                     journal = line.drop(5).trim(),
@@ -140,7 +150,9 @@ object Embl {
         }
         val sequence = bases.toString().uppercase()
         require(sequence.isNotEmpty()) { "EMBL/Swiss-Prot record contains no sequence" }
-        if (kind == SeqKind.DNA) kind = Fasta.detectKind(sequence)
+        name = metadata["IG_NAME"]?.takeIf(String::isNotBlank) ?: name
+        kind = SeqKind.entries.firstOrNull { it.name == metadata["IG_KIND"] }
+            ?: if (kind == SeqKind.DNA) Fasta.detectKind(sequence) else kind
         currentReference?.let { references += it }
         val recordMetadata = SequenceRecordMetadata(
             headerFields = headerFields,
@@ -199,7 +211,8 @@ object Embl {
     fun write(seq: Seq): String = buildString {
         val unit = if (seq.kind == SeqKind.PROTEIN) "AA" else "BP"
         val molecule = when (seq.kind) { SeqKind.DNA -> "DNA"; SeqKind.RNA -> "RNA"; SeqKind.PROTEIN -> "PROTEIN" }
-        append("ID   ${seq.name}; SV 1; ${seq.topology.name.lowercase()}; $molecule; STD; UNC; ${seq.length} $unit.\n")
+        val idName = seq.name.substringBefore(';').trim().ifBlank { "unnamed" }
+        append("ID   $idName; SV 1; ${seq.topology.name.lowercase()}; $molecule; STD; UNC; ${seq.length} $unit.\n")
         append("DE   ${seq.description.ifBlank { seq.name }}\n")
         seq.metadata["ACCESSION"]?.let { append("AC   $it;\n") }
         (seq.recordMetadata.organism ?: seq.metadata["ORGANISM"])?.let { append("OS   $it\n") }
@@ -209,6 +222,13 @@ object Embl {
         fun cc(key: String, value: String?) {
             if (!value.isNullOrBlank()) append("CC   $key=${value.replace('\n', ' ')}\n")
         }
+        if (idName != seq.name) cc("IG_NAME", seq.name)
+        if (seq.kind == SeqKind.DNA && Fasta.detectKind(seq.bases) != SeqKind.DNA) cc("IG_KIND", seq.kind.name)
+        cc(SequenceIdentity.SEGUID_KEY, seq.metadata[SequenceIdentity.SEGUID_KEY])
+        cc(ReferenceCitations.HIGH_WATER_KEY, seq.metadata[ReferenceCitations.HIGH_WATER_KEY])
+        cc("IG_CDSEGUID", seq.uniqueIdentifier)
+        cc("IG_NCBI_URL", seq.metadata["ONLINE_URL"])
+        cc("IG_NCBI_ACC", seq.metadata["ONLINE_ACCESSION"])
         cc("IG_AUTHOR", seq.recordMetadata.author)
         cc("IG_NACAT", seq.recordMetadata.nucleicAcidCategory)
         cc("IG_HOSTTYPE", seq.recordMetadata.labHostType)
@@ -227,12 +247,15 @@ object Embl {
         cc("IG_3P", seq.molecule.threePrimePhosphorylated.toString())
         seq.recordMetadata.freeformReferences.forEach { cc("IG_FREE_REF", it) }
         seq.recordMetadata.references.forEach { reference ->
-            append("RN   ${reference.reference}\n")
+            val header = ReferenceCitations.importedNumber(reference)?.let { "[$it]" } ?: reference.reference
+            append("RN   $header\n")
             if (reference.authors.isNotBlank()) append("RA   ${reference.authors};\n")
-            if (reference.title.isNotBlank()) append("RT   \"${reference.title.replace('"', '\'')}\";\n")
+            if (reference.title.isNotBlank()) append("RT   \"${reference.title.replace('\n', ' ')}\";\n")
             if (reference.journal.isNotBlank()) append("RL   ${reference.journal}\n")
             reference.pubMed?.let { append("RX   PUBMED; $it.\n") }
+            if (header != reference.reference) cc("IG_REFHDR", reference.reference)
             reference.sourceUrl?.let { cc("IG_REFURL", it) }
+            reference.medLine?.let { cc("IG_MEDLINE", it) }
         }
         append("FH   Key             Location/Qualifiers\n")
         append("FH\n")
@@ -252,6 +275,9 @@ object Embl {
             append("FT   ${type.take(15).padEnd(15)}$location\n")
             append("FT                   /label=\"${name.replace('"', '\'')}\"\n")
             if (notes.isNotBlank()) append("FT                   /note=\"${notes.replace('\n', ' ').replace('"', '\'')}\"\n")
+            feature.qualifiers["citation"].orEmpty().forEach { citation ->
+                append("FT                   /citation=\"${citation.replace('"', '\'').replace('\n', ' ')}\"\n")
+            }
         }
         append("SQ   Sequence ${seq.length} $unit;\n")
         seq.bases.lowercase().chunked(60).forEachIndexed { index, line ->

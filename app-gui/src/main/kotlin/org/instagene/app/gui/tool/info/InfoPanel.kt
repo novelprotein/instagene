@@ -8,12 +8,14 @@ import org.instagene.core.analysis.SequenceStats
 import org.instagene.core.enzyme.HostMethylationInferenceRules
 import org.instagene.core.enzyme.HostStrainSuggestionEngine
 import org.instagene.core.enzyme.HostStrainSuggestionInput
-import org.instagene.core.enzyme.MethylationProfile
 import org.instagene.core.integration.NcbiClient
-import org.instagene.core.integration.NcbiPublication
 import org.instagene.core.sequence.*
 import java.awt.*
 import java.awt.event.ActionListener
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
+import java.awt.event.FocusAdapter
+import java.awt.event.FocusEvent
 import java.net.URI
 import java.time.Instant
 import java.time.ZoneId
@@ -21,7 +23,8 @@ import java.time.format.DateTimeFormatter
 import javax.swing.*
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
-import javax.swing.table.DefaultTableModel
+import javax.swing.text.DefaultCaret
+import javax.swing.text.JTextComponent
 
 private class SequenceClassComboBoxModel(items: Array<String>) : DefaultComboBoxModel<String>(items) {
     override fun setSelectedItem(anItem: Any?) {
@@ -44,20 +47,24 @@ class InfoPanel(
     private val onStatus: (String) -> Unit,
     private val copyToClipboard: (String) -> Unit = ContextMenus::copyToClipboard,
     private val prefs: Prefs = Prefs(),
+    promptForReference: (Component, ReferenceCitations.Entry?) -> SequenceReference? = ReferenceEditor::prompt,
 ) : JPanel(BorderLayout(0, 6)) {
 
     constructor(initial: SeqDocument) : this(initial, {}, null, { uri -> openInBrowser(uri) }, {})
     constructor(initial: SeqDocument, onOpen: () -> Unit) : this(initial, onOpen, null, { uri -> openInBrowser(uri) }, {})
     constructor(initial: SeqDocument, onOpen: () -> Unit, ncbiClient: NcbiClient) :
         this(initial, onOpen, ncbiClient, { uri -> openInBrowser(uri) }, {})
-    constructor(initial: SeqDocument, onOpen: () -> Unit, ncbiClient: NcbiClient, prefs: Prefs) :
-        this(initial, onOpen, ncbiClient, { uri -> openInBrowser(uri) }, {}, ContextMenus::copyToClipboard, prefs)
+    constructor(initial: SeqDocument, onOpen: () -> Unit, ncbiClient: NcbiClient, prefs: Prefs, onStatus: (String) -> Unit = {}) :
+        this(initial, onOpen, ncbiClient, { uri -> openInBrowser(uri) }, onStatus, ContextMenus::copyToClipboard, prefs)
 
     private var doc = initial
     private var docListener: SeqDocument.Listener? = null
     private var loadingFields = false
-    private var methylationManuallyEdited = false
-    private var statsGeneration = 0
+    private val pendingFields = linkedSetOf<JTextComponent>()
+    private var identitySequence: Seq? = null
+    private var identity: SequenceIdentity.SeguidV2? = null
+    private var choosingCustomHostType = false
+    private var statsSequence: Seq? = null
     private var filteringHostSuggestions = false
     private var hostFilterScheduled = false
     private var taxonomyLookupOrganism: String? = null
@@ -67,25 +74,20 @@ class InfoPanel(
         .withZone(ZoneId.systemDefault())
 
     val nameField = JTextField(24)
-    private val nameApply = JButton("Apply name")
     val descriptionField = JTextArea(2, 24).apply {
         lineWrap = true
         wrapStyleWord = true
-        addFocusListener(object : java.awt.event.FocusAdapter() {
-            override fun focusLost(e: java.awt.event.FocusEvent) = setDescription()
-        })
     }
     private val descriptionScroll = JScrollPane(descriptionField).apply {
         verticalScrollBarPolicy = JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED
         horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
         preferredSize = Dimension(300, 52)
+        minimumSize = Dimension(0, 52)
     }
 
-    /** Kept for callers and tests; the visible label now says Type. */
-    val kindLabel = JLabel("-")
-    val typeLabel get() = kindLabel
-    val topologyLabel = JLabel("-")
-    val strandednessLabel = JLabel("-")
+    val typeCombo = JComboBox(SeqKind.entries.toTypedArray())
+    val topologyCombo = JComboBox(Topology.entries.toTypedArray())
+    val strandednessCombo = JComboBox(Strandedness.entries.toTypedArray())
     val strandOrientationLabel = JLabel("-")
     val orientationAndEndChemistryLabel = JLabel("-")
     val methylationLabel = JLabel("-")
@@ -99,9 +101,27 @@ class InfoPanel(
     val historyLabel = JLabel("-")
     val fileLabel = JLabel("-")
     val openFileButton = JButton("Open File...")
-    val identityLabel = JLabel("-")
+    val identityValue = object : JTextArea("-") {
+        override fun getPreferredSize(): Dimension = Dimension(0, super.getPreferredSize().height)
+        override fun getMinimumSize(): Dimension = preferredSize
+    }.apply {
+        isEditable = false
+        isOpaque = false
+        lineWrap = true
+        wrapStyleWord = true
+        font = UIManager.getFont("Label.font")
+        (caret as? DefaultCaret)?.updatePolicy = DefaultCaret.NEVER_UPDATE
+        addComponentListener(object : ComponentAdapter() {
+            private var previousWidth = -1
+
+            override fun componentResized(e: ComponentEvent) {
+                if (width == previousWidth) return
+                previousWidth = width
+                revalidate()
+            }
+        })
+    }
     val copyIdentityButton = JButton("Copy")
-    val applyIdentityButton = JButton("Apply")
 
     val authorField = JTextField(24)
     /** Kept under its historical name for callers; it is now an editable source field. */
@@ -129,7 +149,6 @@ class InfoPanel(
     val modifiedDateLabel = JLabel("-")
     val fileCreatedDateLabel = JLabel("-")
     val fileModifiedDateLabel = JLabel("-")
-    val applyMetadataButton = JButton("Apply metadata")
     val inferMethylationButton = JButton("Infer from host")
     private val methylationSourceLabel = JLabel("-")
     private val damCombo = methylationCombo()
@@ -167,35 +186,25 @@ class InfoPanel(
     private val complexityLabel = JLabel("-")
     private val entropyLabel = JLabel("-")
     private val diversityLabel = JLabel("-")
-    private val dinucleotideLabel = JLabel("-")
-    private val trinucleotideLabel = JLabel("-")
+    private val dinucleotideCounts = countArea()
+    private val trinucleotideCounts = countArea()
 
-    private val referencesModel = object : DefaultTableModel(arrayOf("Reference", "Authors", "Title", "Journal", "NCBI/PubMed"), 0) {
-        override fun isCellEditable(row: Int, column: Int): Boolean = false
-    }
-    val referencesTable = JTable(referencesModel).apply {
-        setSelectionMode(ListSelectionModel.SINGLE_SELECTION)
-        autoResizeMode = JTable.AUTO_RESIZE_LAST_COLUMN
-        setShowGrid(false)
-        rowHeight = 24
-    }
-    private val addReferenceButton = JButton("Add")
-    private val removeReferenceButton = JButton("Remove")
-    private val resolveReferenceButton = JButton("Resolve NCBI")
-    private val openReferenceButton = JButton("Open link")
-    private val copyReferenceButton = JButton("Copy link")
-    val freeformReferencesArea = JTextArea(3, 24).apply {
-        lineWrap = true
-        wrapStyleWord = true
-        toolTipText = "One citation, DOI, or URL per line."
-    }
+    private val references = ReferencesPanel({ doc }, ncbiClient, openExternal,
+        { copyText(it, "reference link") }, onStatus, promptForReference)
+
+    val referencesList get() = references.list
+
+    internal fun citeFeatures(document: SeqDocument, rows: Set<Int>, create: Boolean) =
+        references.citeSelectedFeatures(document, rows, create)
 
     init {
         border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
         nucleicAcidCategoryCombo.model = SequenceClassComboBoxModel(SequenceClassCatalog.dropdownItems.toTypedArray())
         nucleicAcidCategoryCombo.isEditable = true
+        nucleicAcidCategoryCombo.prototypeDisplayValue = "Sequence class"
         nucleicAcidCategoryCombo.renderer = sequenceClassRenderer()
-        nucleicAcidCategoryCombo.addActionListener { if (!loadingFields) updateSequenceClassCode() }
+        val sequenceClassField = nucleicAcidCategoryCombo.editor.editorComponent as JTextField
+        nucleicAcidCategoryCombo.addActionListener { commitField(sequenceClassField) }
         labHostTypeCombo.model = DefaultComboBoxModel(labHostTypeSuggestions.toTypedArray())
         labHostTypeCombo.isEditable = false
         customLabHostTypeField.isVisible = false
@@ -207,28 +216,17 @@ class InfoPanel(
         fileModifiedDateLabel.isVisible = false
 
         hostStrainCombo.isEditable = true
+        hostStrainCombo.prototypeDisplayValue = "Host strain"
         hostStrainCombo.editor = hostStrainEditor()
         hostStrainCombo.maximumRowCount = 8
         hostStrainCombo.toolTipText = "Type to search host strains, or choose a suggestion."
         refreshHostStrainSuggestions()
         hostStrainCombo.addActionListener {
-            if (!loadingFields && !filteringHostSuggestions) {
-                hostStrainCombo.selectedItem?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                    hostStrainField.text = it
-                    rememberHostStrain(it)
-                    inferMethylationFromHost()
-                }
-            }
+            if (!filteringHostSuggestions) commitField(hostStrainField)
         }
         prefs.addListener { refreshHostStrainSuggestions() }
-        hostStrainField.addFocusListener(object : java.awt.event.FocusAdapter() {
-            override fun focusGained(e: java.awt.event.FocusEvent) {
-                suggestHostsOnFocus()
-            }
-
-            override fun focusLost(e: java.awt.event.FocusEvent) {
-                rememberHostStrain(hostStrainField.text)
-            }
+        hostStrainField.addFocusListener(object : FocusAdapter() {
+            override fun focusGained(e: FocusEvent) = suggestHostsOnFocus()
         })
         hostStrainField.document.addDocumentListener(object : DocumentListener {
             override fun insertUpdate(e: DocumentEvent) = filterHostSuggestions()
@@ -236,57 +234,63 @@ class InfoPanel(
             override fun changedUpdate(e: DocumentEvent) = filterHostSuggestions()
         })
 
-        ncbiSourceLabel.toolTipText = "Enter an NCBI accession or nuccore URL, then apply metadata."
-        ncbiSourceLabel.addActionListener { openNcbiSource() }
         ncbiSourceLabel.document.addDocumentListener(object : DocumentListener {
             override fun insertUpdate(e: DocumentEvent) = updateNcbiSourceActions()
             override fun removeUpdate(e: DocumentEvent) = updateNcbiSourceActions()
             override fun changedUpdate(e: DocumentEvent) = updateNcbiSourceActions()
         })
 
-        nameApply.addActionListener { rename() }
-        openFileButton.addActionListener { onOpen() }
-        openNcbiSourceButton.addActionListener {
-            openNcbiSource()
+        listOf(nameField, descriptionField, ncbiSourceLabel, authorField, sequenceClassField,
+            customLabHostTypeField, hostStrainField, commentsArea).forEach(::watchField)
+
+        typeCombo.addActionListener { changeType() }
+        topologyCombo.addActionListener {
+            if (!loadingFields) doc.mutate("change topology") { it.withTopology(topologyCombo.selectedItem as Topology) }
         }
-        copyIdentityButton.addActionListener {
-            copyText(SequenceIdentity.cdseguid(doc.seq), "sequence identity")
-        }
-        applyIdentityButton.addActionListener {
-            val identity = SequenceIdentity.cdseguid(doc.seq)
-            if (doc.seq.uniqueIdentifier != identity) {
-                doc.mutate("apply sequence identity") { it.withUniqueIdentifier(identity) }
-                onStatus("Sequence identity applied")
-            } else {
-                onStatus("Sequence identity is already applied")
+        strandednessCombo.addActionListener {
+            if (!loadingFields && doc.seq.kind != SeqKind.PROTEIN) {
+                doc.mutate("change strandedness") {
+                    it.copy(molecule = it.molecule.copy(strandedness = strandednessCombo.selectedItem as Strandedness))
+                }
             }
         }
-        applyMetadataButton.addActionListener { applyMetadata() }
+        openFileButton.addActionListener { onOpen() }
+        openNcbiSourceButton.addActionListener { openNcbiSource() }
+        copyIdentityButton.addActionListener { identity?.let { copyText(it.toStandardString(), "SEGUID") } }
         inferMethylationButton.addActionListener { inferMethylationFromHost() }
         originLockCheck.addActionListener {
-            if (!loadingFields && originCombo.selectedItem == SequenceOrigin.NATURAL) {
+            if (!loadingFields && doc.seq.recordMetadata.origin == SequenceOrigin.NATURAL) {
                 doc.setSequenceEditingLocked(originLockCheck.isSelected)
             }
         }
-        originCombo.addActionListener { if (!loadingFields) updateOriginLockUi() }
-        labHostTypeCombo.addActionListener {
+        originCombo.addActionListener {
             if (!loadingFields) {
-                customLabHostTypeField.isVisible = labHostTypeCombo.selectedItem == "Custom..."
-                inferMethylationFromHost()
+                doc.mutate("change origin") {
+                    it.withRecordMetadata { copy(origin = originCombo.selectedItem as SequenceOrigin) }
+                }
             }
         }
-        hostStrainField.addActionListener { if (!loadingFields) inferMethylationFromHost() }
-        listOf(damCombo, dcmCombo, cpgCombo).forEach { combo ->
-            combo.addActionListener { if (!loadingFields) methylationManuallyEdited = true }
+        labHostTypeCombo.addActionListener {
+            if (!loadingFields) {
+                choosingCustomHostType = labHostTypeCombo.selectedItem == "Custom..."
+                customLabHostTypeField.isVisible = choosingCustomHostType
+                if (!customLabHostTypeField.isVisible) {
+                    pendingFields.remove(customLabHostTypeField)
+                    commitHost(hostTypeValue(), doc.seq.recordMetadata.hostStrain)
+                }
+                customLabHostTypeField.parent?.revalidate()
+            }
         }
-
-        addReferenceButton.addActionListener { addReference() }
-        removeReferenceButton.addActionListener { removeReference() }
-        resolveReferenceButton.addActionListener { resolveReference() }
-        openReferenceButton.addActionListener { selectedReferenceUrl()?.let { openExternal(URI.create(it)) } }
-        copyReferenceButton.addActionListener { selectedReferenceUrl()?.let { copyText(it, "reference link") } }
-        referencesTable.selectionModel.addListSelectionListener {
-            if (!it.valueIsAdjusting) updateReferenceActions()
+        listOf(damCombo, dcmCombo, cpgCombo).forEach { combo ->
+            combo.addActionListener {
+                if (!loadingFields) {
+                    doc.mutate("edit methylation") {
+                        it.copy(molecule = it.molecule.withMethylation(
+                            selectedMethylation(damCombo), selectedMethylation(dcmCombo), selectedMethylation(cpgCombo),
+                        ))
+                    }
+                }
+            }
         }
 
         val left = JScrollPane(buildMetadataColumn()).apply {
@@ -314,57 +318,31 @@ class InfoPanel(
         bindDocument(doc)
     }
 
-    private fun buildMetadataColumn(): JPanel = JPanel().apply {
-        layout = GridLayout(0, 1, 0, 8)
-        add(propertiesPanel())
-        add(recordMetadataPanel())
-    }
+    private fun buildMetadataColumn(): JPanel = infoColumn(recordPanel())
 
-    private fun propertiesPanel(): JPanel = JPanel(GridBagLayout()).apply {
-        border = BorderFactory.createTitledBorder("Properties")
+    private fun recordPanel(): JPanel = JPanel(GridBagLayout()).apply {
+        border = BorderFactory.createTitledBorder("Record")
         var y = 0
         fun row(title: String, component: JComponent) {
             add(JLabel(title), constraints(0, y, anchor = GridBagConstraints.NORTHWEST))
             add(component, constraints(1, y, weightX = 1.0, anchor = GridBagConstraints.NORTHWEST))
             y++
         }
-        row("Name", JPanel(BorderLayout(6, 0)).apply {
-            add(nameField, BorderLayout.CENTER)
-            add(nameApply, BorderLayout.EAST)
-        })
+        row("Name", nameField)
         row("Description", descriptionScroll)
-        row("Type", kindLabel)
-        row("Topology", topologyLabel)
-        row("Strandedness", strandednessLabel)
-        row("Orientation / end chemistry", orientationAndEndChemistryLabel)
-        row("Methylation", JPanel(GridLayout(1, 3, 6, 0)).apply {
-            add(methylationChoice("Dam", damCombo))
-            add(methylationChoice("Dcm", dcmCombo))
-            add(methylationChoice("CpG", cpgCombo))
-        })
-        row("Methylation source", methylationSourceLabel)
-        row("", JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply { add(inferMethylationButton) })
+        row("Type", typeCombo)
+        row("Topology", topologyCombo)
+        row("Strandedness", strandednessCombo)
+        row("End chemistry", orientationAndEndChemistryLabel)
         row("Length", lengthLabel)
-        row("CD-SEGUID", JPanel(BorderLayout(6, 0)).apply {
-            identityLabel.toolTipText = "Stable content identity computed from molecule type and sequence bases."
-            add(identityLabel, BorderLayout.CENTER)
-            add(JPanel(FlowLayout(FlowLayout.RIGHT, 3, 0)).apply {
-                add(copyIdentityButton)
-                add(applyIdentityButton)
+        row("Sequence checksum", JPanel(BorderLayout(6, 0)).apply {
+            add(identityValue, BorderLayout.CENTER)
+            add(JPanel(BorderLayout()).apply {
+                add(copyIdentityButton, BorderLayout.NORTH)
             }, BorderLayout.EAST)
         })
         row("Created", createdDateLabel)
         row("Modified", modifiedDateLabel)
-    }
-
-    private fun recordMetadataPanel(): JPanel = JPanel(GridBagLayout()).apply {
-        border = BorderFactory.createTitledBorder("Record metadata")
-        var y = 0
-        fun row(title: String, component: JComponent) {
-            add(JLabel(title), constraints(0, y, anchor = GridBagConstraints.NORTHWEST))
-            add(component, constraints(1, y, weightX = 1.0, anchor = GridBagConstraints.NORTHWEST))
-            y++
-        }
         row("NCBI source", JPanel(BorderLayout(6, 0)).apply {
             add(ncbiSourceLabel, BorderLayout.CENTER)
             add(openNcbiSourceButton, BorderLayout.EAST)
@@ -376,28 +354,48 @@ class InfoPanel(
             add(sequenceClassCodeLabel, BorderLayout.EAST)
         }, constraints(1, y, weightX = 1.0, anchor = GridBagConstraints.NORTHWEST))
         y++
+        row("Host type", JPanel(BorderLayout(0, 4)).apply {
+            add(labHostTypeCombo, BorderLayout.NORTH)
+            add(customLabHostTypeField, BorderLayout.CENTER)
+        })
         row("Host strain", JPanel(BorderLayout(6, 0)).apply {
             add(hostStrainCombo, BorderLayout.CENTER)
         })
+        row("Methylation", JPanel(GridLayout(0, 1, 0, 3)).apply {
+            add(methylationChoice("Dam", damCombo))
+            add(methylationChoice("Dcm", dcmCombo))
+            add(methylationChoice("CpG", cpgCombo))
+            add(inferMethylationButton)
+        })
+        row("Methylation source", methylationSourceLabel)
         row("Origin", originCombo)
         row("", originLockRow)
         row("Record comments", JScrollPane(commentsArea).apply {
             verticalScrollBarPolicy = JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED
             preferredSize = Dimension(300, 78)
+            minimumSize = Dimension(0, 78)
         })
-        row("", JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply { add(applyMetadataButton) })
     }
 
-    private fun buildStatisticsColumn(): JPanel = JPanel().apply {
-        layout = GridLayout(0, 1, 0, 8)
-        add(statisticsPanel())
-        add(referencesPanel())
+    private fun buildStatisticsColumn(): JPanel = infoColumn(references, statisticsPanel())
+
+    private fun infoColumn(vararg sections: JPanel): JPanel = object : JPanel(GridBagLayout()), Scrollable {
+        override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
+        override fun getScrollableUnitIncrement(rect: Rectangle, orientation: Int, direction: Int): Int = 20
+        override fun getScrollableBlockIncrement(rect: Rectangle, orientation: Int, direction: Int): Int =
+            (rect.height - 20).coerceAtLeast(20)
+
+        override fun getScrollableTracksViewportWidth(): Boolean = true
+        override fun getScrollableTracksViewportHeight(): Boolean = false
+    }.apply {
+        sections.forEachIndexed { index, section -> add(section, constraints(0, index, weightX = 1.0)) }
+        add(Box.createVerticalGlue(), constraints(0, sections.size, weightY = 1.0))
     }
 
     private fun statisticsPanel(): JPanel = JPanel(GridBagLayout()).apply {
         border = BorderFactory.createTitledBorder("Statistics")
         var y = 0
-        fun row(title: String, value: JLabel) {
+        fun row(title: String, value: JComponent) {
             add(JLabel(title), constraints(0, y, anchor = GridBagConstraints.NORTHWEST))
             add(value, constraints(1, y, weightX = 1.0, anchor = GridBagConstraints.NORTHWEST))
             y++
@@ -413,41 +411,37 @@ class InfoPanel(
         row("Complexity", complexityLabel)
         row("Shannon entropy", entropyLabel)
         row("Simpson diversity", diversityLabel)
-        row("Dinucleotide counts", dinucleotideLabel)
-        row("Trinucleotide counts", trinucleotideLabel)
+        fun counts(title: String, value: JTextArea, height: Int) {
+            add(JLabel(title), constraints(0, y++).apply { gridwidth = 2 })
+            add(countsScroll(value, height), constraints(0, y++, weightX = 1.0).apply { gridwidth = 2 })
+        }
+        counts("Dinucleotide counts", dinucleotideCounts, 42)
+        counts("Trinucleotide counts", trinucleotideCounts, 76)
         row("Features", featuresLabel)
         row("Primers", primersLabel)
         row("Recorded procedures", historyLabel)
     }
 
-    private fun referencesPanel(): JPanel = JPanel(GridBagLayout()).apply {
-        border = BorderFactory.createTitledBorder("References")
-        var y = 0
-        fun row(title: String, component: JComponent, preferredHeight: Int? = null) {
-            add(JLabel(title), constraints(0, y, anchor = GridBagConstraints.NORTHWEST))
-            if (preferredHeight != null) component.preferredSize = Dimension(420, preferredHeight)
-            add(component, constraints(1, y, weightX = 1.0, weightY = 1.0, anchor = GridBagConstraints.NORTHWEST))
-            y++
-        }
-        row("Structured references", JScrollPane(referencesTable).apply {
-            verticalScrollBarPolicy = JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED
-        }, 150)
-        add(JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
-            add(addReferenceButton)
-            add(removeReferenceButton)
-            add(resolveReferenceButton)
-            add(openReferenceButton)
-            add(copyReferenceButton)
-        }, constraints(1, y, weightX = 1.0, anchor = GridBagConstraints.WEST))
-        y++
-        row("Additional references", JScrollPane(freeformReferencesArea).apply {
-            verticalScrollBarPolicy = JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED
-        }, 78)
+    private fun countArea(): JTextArea = JTextArea().apply {
+        isEditable = false
+        lineWrap = true
+        wrapStyleWord = true
+        isOpaque = false
+        font = UIManager.getFont("Label.font")
+    }
+
+    private fun countsScroll(counts: JTextArea, height: Int): JScrollPane = JScrollPane(counts).apply {
+        horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+        preferredSize = Dimension(140, height)
+        minimumSize = Dimension(0, height)
     }
 
     /** Binds this panel to another document and refreshes every field. */
     fun bindDocument(newDoc: SeqDocument) {
         if (newDoc !== doc) {
+            commitPendingEdits(doc)
+            pendingFields.clear()
+            choosingCustomHostType = false
             docListener?.let { doc.removeListener(it) }
             doc = newDoc
             docListener?.let { doc.addListener(it) }
@@ -471,14 +465,12 @@ class InfoPanel(
         val seq = doc.seq
         loadingFields = true
         try {
-            if (!nameField.hasFocus()) nameField.text = seq.name
-            if (!descriptionField.hasFocus()) descriptionField.text = seq.description
-            kindLabel.text = seq.kind.name.lowercase()
-            topologyLabel.text = seq.topology.name.lowercase()
-            strandednessLabel.text = when (seq.molecule.strandedness) {
-                Strandedness.DOUBLE -> "double"
-                Strandedness.SINGLE -> "single"
-            }
+            loadText(nameField, seq.name)
+            loadText(descriptionField, seq.description)
+            typeCombo.selectedItem = seq.kind
+            topologyCombo.selectedItem = seq.topology
+            strandednessCombo.selectedItem = if (seq.kind == SeqKind.PROTEIN) Strandedness.SINGLE else seq.molecule.strandedness
+            strandednessCombo.isEnabled = seq.kind != SeqKind.PROTEIN
             strandOrientationLabel.text = when (seq.molecule.strandedness) {
                 Strandedness.DOUBLE -> "5′→3′ / 3′→5′"
                 Strandedness.SINGLE -> "5′→3′"
@@ -498,54 +490,62 @@ class InfoPanel(
             }.joinToString(", ").ifBlank { "none" }
             val unit = if (seq.kind == SeqKind.PROTEIN) "aa" else "bp"
             lengthLabel.text = "${seq.length} $unit"
-            val identity = SequenceIdentity.cdseguid(seq)
-            identityLabel.text = "$identity (${if (SequenceIdentity.verify(seq)) "stored" else "computed"})"
-            applyIdentityButton.isEnabled = seq.uniqueIdentifier != identity
+            refreshIdentity(seq)
             fileLabel.text = doc.file?.absolutePath ?: ""
             featuresLabel.text = seq.features.size.toString()
             primersLabel.text = seq.primers.size.toString()
             historyLabel.text = seq.provenance.size.toString()
 
             val metadata = seq.recordMetadata
-            ncbiSourceLabel.text = seq.metadata["ONLINE_URL"] ?: seq.metadata["ONLINE_ACCESSION"].orEmpty()
+            loadText(ncbiSourceLabel, seq.metadata["ONLINE_URL"] ?: seq.metadata["ONLINE_ACCESSION"].orEmpty())
             updateNcbiSourceActions()
-            authorField.text = metadata.resolvedAuthor().orEmpty()
-            selectComboValue(nucleicAcidCategoryCombo, metadata.nucleicAcidCategory)
+            loadText(authorField, metadata.resolvedAuthor().orEmpty())
+            if (nucleicAcidCategoryCombo.editor.editorComponent !in pendingFields) {
+                selectComboValue(nucleicAcidCategoryCombo, metadata.nucleicAcidCategory)
+            }
             updateSequenceClassCode()
-            setHostTypeUi(metadata.labHostType)
-            hostStrainField.text = metadata.hostStrain.orEmpty()
-            selectHostStrainSuggestion(metadata.hostStrain)
+            if (!choosingCustomHostType) setHostTypeUi(metadata.labHostType)
+            if (hostStrainField !in pendingFields) selectHostStrainSuggestion(metadata.hostStrain)
             originCombo.selectedItem = metadata.origin
             updateOriginLockUi()
-            commentsArea.text = metadata.comments.joinToString("\n")
-            freeformReferencesArea.text = metadata.freeformReferences.joinToString("\n")
+            loadText(commentsArea, metadata.comments.joinToString("\n"))
             damCombo.selectedItem = seq.molecule.damState
             dcmCombo.selectedItem = seq.molecule.dcmState
             cpgCombo.selectedItem = seq.molecule.cpgState
-            methylationManuallyEdited = seq.molecule.methylationSource == MethylationSource.MANUAL
             updateDateLabels(seq)
-            refreshReferences()
+            references.refresh(doc)
         } finally {
             loadingFields = false
         }
         refreshStats(seq)
     }
 
-    private fun refreshReferences() {
-        referencesModel.rowCount = 0
-        doc.seq.recordMetadata.references.forEach { reference ->
-            referencesModel.addRow(arrayOf(reference.reference, reference.authors, reference.title, reference.journal, reference.pubMed ?: reference.sourceUrl.orEmpty()))
+    private fun refreshIdentity(seq: Seq) {
+        val previous = identitySequence
+        if (previous != null && previous.bases === seq.bases && previous.kind == seq.kind &&
+            previous.topology == seq.topology && previous.molecule.strandedness == seq.molecule.strandedness
+        ) return
+        identitySequence = seq
+        if (seq.length <= statsAsyncThreshold) {
+            renderIdentity(SequenceIdentity.seguidV2Value(seq))
+            return
         }
-        updateReferenceActions()
+        renderIdentity(null, pending = true)
+        object : SwingWorker<SequenceIdentity.SeguidV2?, Unit>() {
+            override fun doInBackground(): SequenceIdentity.SeguidV2? = SequenceIdentity.seguidV2Value(seq)
+
+            override fun done() {
+                if (identitySequence === seq) renderIdentity(runCatching { get() }.getOrNull())
+            }
+        }.execute()
     }
 
-    private fun updateReferenceActions() {
-        val selected = referencesTable.selectedRow >= 0
-        val link = selectedReferenceUrl() != null
-        removeReferenceButton.isEnabled = selected
-        resolveReferenceButton.isEnabled = selected && ncbiClient != null
-        openReferenceButton.isEnabled = link
-        copyReferenceButton.isEnabled = link
+    private fun renderIdentity(value: SequenceIdentity.SeguidV2?, pending: Boolean = false) {
+        identity = value
+        val display = value?.toString()
+        identityValue.text = display ?: if (pending) "Calculating..." else "Unavailable"
+        identityValue.toolTipText = display ?: if (pending) null else "SEGUID requires a nonempty sequence with a supported alphabet."
+        copyIdentityButton.isEnabled = value != null
     }
 
     private fun openNcbiSource() {
@@ -554,7 +554,7 @@ class InfoPanel(
 
     private fun updateNcbiSourceActions() {
         val sourceUrl = parseNcbiSourceInput(ncbiSourceLabel.text)?.url
-        ncbiSourceLabel.toolTipText = sourceUrl ?: "Enter an NCBI accession or nuccore URL, then apply metadata."
+        ncbiSourceLabel.toolTipText = sourceUrl ?: "Enter an NCBI accession or nuccore URL."
         openNcbiSourceButton.isEnabled = sourceUrl != null
     }
 
@@ -574,7 +574,14 @@ class InfoPanel(
     }
 
     private fun refreshStats(seq: Seq) {
-        val generation = ++statsGeneration
+        val previous = statsSequence
+        if (previous != null && previous.bases === seq.bases && previous.kind == seq.kind &&
+            previous.topology == seq.topology &&
+            previous.molecule.strandedness == seq.molecule.strandedness &&
+            previous.molecule.fivePrimePhosphorylated == seq.molecule.fivePrimePhosphorylated &&
+            previous.molecule.threePrimePhosphorylated == seq.molecule.threePrimePhosphorylated
+        ) return
+        statsSequence = seq
         if (seq.length <= statsAsyncThreshold) {
             renderStats(seq, SequenceStatistics.computeStats(seq))
             return
@@ -583,7 +590,7 @@ class InfoPanel(
         object : SwingWorker<SequenceStatsHolder, Unit>() {
             override fun doInBackground(): SequenceStatsHolder = SequenceStatsHolder(seq, SequenceStatistics.computeStats(seq))
             override fun done() {
-                if (generation != statsGeneration) return
+                if (statsSequence !== seq) return
                 runCatching { get() }.onSuccess { renderStats(it.seq, it.stats) }
             }
         }.execute()
@@ -614,163 +621,172 @@ class InfoPanel(
         complexityLabel.text = "%.2f".format(stats.complexityScore)
         entropyLabel.text = "%.3f bits".format(stats.shannonEntropy)
         diversityLabel.text = "%.3f".format(stats.simpsonDiversity)
-        dinucleotideLabel.text = stats.dinucleotideCounts.entries.joinToString(" ") { "${it.key}:${it.value}" }.ifBlank { "-" }
-        trinucleotideLabel.text = stats.trinucleotideCounts.entries.take(16).joinToString(" ") { "${it.key}:${it.value}" }.ifBlank { "-" }
+        dinucleotideCounts.text = stats.dinucleotideCounts.entries.joinToString(" ") { "${it.key}:${it.value}" }.ifBlank { "-" }
+        trinucleotideCounts.text = stats.trinucleotideCounts.entries.joinToString(" ") { "${it.key}:${it.value}" }.ifBlank { "-" }
+        dinucleotideCounts.caretPosition = 0
+        trinucleotideCounts.caretPosition = 0
     }
 
     private fun setStatsPending() {
-        listOf(gcLabel, tmLabel, mwLabel, compositionLabel, homopolymerLabel, gcSkewLabel, atSkewLabel, ambiguityLabel, complexityLabel, entropyLabel, diversityLabel, dinucleotideLabel, trinucleotideLabel).forEach { it.text = "..." }
+        listOf(gcLabel, tmLabel, mwLabel, compositionLabel, homopolymerLabel, gcSkewLabel, atSkewLabel, ambiguityLabel, complexityLabel, entropyLabel, diversityLabel).forEach { it.text = "..." }
+        dinucleotideCounts.text = "..."
+        trinucleotideCounts.text = "..."
     }
 
-    private fun applyMetadata() {
-        val before = doc.seq
-        val metadata = before.recordMetadata
-        val selectedOrigin = originCombo.selectedItem as? SequenceOrigin ?: SequenceOrigin.UNKNOWN
-        val origin = selectedOrigin
-        val ncbiSource = parseNcbiSourceInput(ncbiSourceLabel.text)
-        if (ncbiSourceLabel.text.isNotBlank() && ncbiSource == null) {
+    private fun watchField(field: JTextComponent) {
+        field.document.addDocumentListener(object : DocumentListener {
+            override fun insertUpdate(e: DocumentEvent) = trackEdit()
+            override fun removeUpdate(e: DocumentEvent) = trackEdit()
+            override fun changedUpdate(e: DocumentEvent) = trackEdit()
+
+            private fun trackEdit() {
+                if (!loadingFields) pendingFields.add(field)
+            }
+        })
+        field.addFocusListener(object : FocusAdapter() {
+            override fun focusLost(e: FocusEvent) {
+                if (!e.isTemporary) commitField(field)
+            }
+        })
+        if (field is JTextField) field.addActionListener { commitField(field) }
+    }
+
+    private fun loadText(field: JTextComponent, value: String) {
+        if (field !in pendingFields && field.text != value) field.text = value
+    }
+
+    /** Flushes active editors before choosing a format or capturing the save snapshot. */
+    fun commitPendingEdits(document: SeqDocument = doc): Boolean {
+        if (document !== doc) return true
+        var valid = true
+        pendingFields.toList().forEach { field -> if (!commitField(field)) valid = false }
+        return valid
+    }
+
+    fun discardPendingEdits(document: SeqDocument = doc) {
+        if (document !== doc) return
+        pendingFields.clear()
+        choosingCustomHostType = false
+        refresh()
+    }
+
+    private fun commitField(field: JTextComponent): Boolean {
+        if (loadingFields || field !in pendingFields) return true
+        val text = field.text.trim()
+        val value = text.ifBlank { null }
+        val source = if (field === ncbiSourceField) parseNcbiSourceInput(value) else null
+        if (field === nameField && value == null) {
+            onStatus("Enter a record name")
+            return false
+        }
+        if (field === ncbiSourceField && value != null && source == null) {
             onStatus("Enter a valid NCBI accession or nuccore URL")
-            return
+            return false
         }
-        val inferred = HostMethylationInferenceRules.infer(hostTypeValue(), hostStrainField.text)
-        val molecule = if (!methylationManuallyEdited && inferred.profile != MethylationProfile.from(before.molecule)) {
-            before.molecule.withMethylation(inferred.profile.dam, inferred.profile.dcm, inferred.profile.cpg, MethylationSource.INFERRED)
-        } else {
-            before.molecule.withMethylation(selectedMethylation(damCombo), selectedMethylation(dcmCombo), selectedMethylation(cpgCombo), if (methylationManuallyEdited) MethylationSource.MANUAL else before.molecule.methylationSource)
-        }
-        val comments = commentsArea.text.split('\n').map(String::trim).filter(String::isNotEmpty)
-        val freeform = freeformReferencesArea.text.split('\n').map(String::trim).filter(String::isNotEmpty)
-        val nextSeqMetadata = before.metadata.toMutableMap().apply {
-            if (ncbiSource == null) {
-                remove("ONLINE_URL")
-                remove("ONLINE_ACCESSION")
-            } else {
-                this["ONLINE_URL"] = ncbiSource.url
-                this["ONLINE_ACCESSION"] = ncbiSource.accession
+        pendingFields.remove(field)
+        val before = doc.seq
+        when (field) {
+            nameField -> doc.mutate("rename") { it.withName(text) }
+            descriptionField -> doc.mutate("edit description") { it.copy(description = field.text) }
+            authorField -> doc.mutate("edit author") {
+                if (value == it.recordMetadata.resolvedAuthor()) it
+                else it.withRecordMetadata { copy(author = value) }
+            }
+            ncbiSourceField -> doc.mutate("edit NCBI source") {
+                val keys = setOf("ONLINE_URL", "ONLINE_ACCESSION")
+                val updated = if (source == null) emptyMap()
+                else mapOf("ONLINE_URL" to source.url, "ONLINE_ACCESSION" to source.accession)
+                val nextMetadata = it.metadata - keys + updated
+                if (nextMetadata == it.metadata) it else it.copy(
+                    metadata = nextMetadata,
+                    recordMetadata = it.recordMetadata.copy(
+                        headerFields = it.recordMetadata.headerFields.filterNot { field -> field.key in keys },
+                    ),
+                )
+            }
+            commentsArea -> doc.mutate("edit record comments") {
+                val comments = field.text.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+                if (comments == it.recordMetadata.comments) it else it.copy(
+                    metadata = it.metadata - "COMMENT",
+                    recordMetadata = it.recordMetadata.copy(
+                        comments = comments,
+                        headerFields = it.recordMetadata.headerFields.filterNot { field -> field.key == "COMMENT" },
+                    ),
+                )
+            }
+            hostStrainField -> {
+                commitHost(doc.seq.recordMetadata.labHostType, value)
+                rememberHostStrain(value)
+            }
+            customLabHostTypeField -> {
+                choosingCustomHostType = false
+                commitHost(value, doc.seq.recordMetadata.hostStrain)
+            }
+            nucleicAcidCategoryCombo.editor.editorComponent -> doc.mutate("edit sequence class") {
+                it.withRecordMetadata { copy(nucleicAcidCategory = selectedSequenceClass()) }
             }
         }
-        val hostStrain = hostStrainField.text.trim().ifBlank { null }
-        doc.mutate("edit record metadata") {
+        if (doc.seq === before) refresh()
+        return true
+    }
+
+    private fun changeType() {
+        if (loadingFields) return
+        val before = doc.seq
+        val target = typeCombo.selectedItem as SeqKind
+        if (target == before.kind) return
+        val converted = when {
+            before.kind == SeqKind.PROTEIN || target == SeqKind.PROTEIN -> before.copy(kind = target)
+            target == SeqKind.RNA -> SeqOps.transcribe(before)
+            else -> SeqOps.backTranscribe(before)
+        }
+        val invalid = Alphabet.invalidCharacters(converted.bases, target)
+        val incompatible = when (target) {
+            SeqKind.DNA -> converted.bases.any { it.equals('U', ignoreCase = true) }
+            SeqKind.RNA -> converted.bases.any { it.equals('T', ignoreCase = true) }
+            SeqKind.PROTEIN -> false
+        }
+        if (invalid.isNotEmpty() || incompatible) {
+            onStatus("The sequence contains characters outside the ${target.name} alphabet")
+            refresh()
+            return
+        }
+        val next = if (target == SeqKind.PROTEIN) {
+            converted.copy(molecule = converted.molecule.copy(strandedness = Strandedness.SINGLE))
+        } else converted
+        if (!doc.mutate("change sequence type") { next }) {
+            onStatus("Unlock sequence editing to change the bases")
+            refresh()
+        }
+    }
+
+    private fun commitHost(type: String?, strain: String?) {
+        val metadata = doc.seq.recordMetadata
+        if (metadata.labHostType == type && metadata.hostStrain == strain) return
+        doc.mutate("edit record host") {
             it.copy(
-                metadata = nextSeqMetadata,
-                molecule = molecule,
-                recordMetadata = metadata.copy(
-                    author = authorField.text.trim().ifBlank { metadata.resolvedAuthor() },
-                    comments = comments,
-                    freeformReferences = freeform,
-                    nucleicAcidCategory = selectedSequenceClass(),
-                    labHostType = hostTypeValue()?.ifBlank { null },
-                    hostStrain = hostStrain,
-                    origin = origin,
-                ),
+                molecule = moleculeInferredFromHost(it.molecule, type, strain),
+                recordMetadata = metadata.copy(labHostType = type, hostStrain = strain),
             )
         }
-        if (origin == SequenceOrigin.NATURAL) {
-            doc.setSequenceEditingLocked(originLockCheck.isSelected)
-        } else {
-            doc.setSequenceEditingLocked(false)
-        }
-        rememberHostStrain(hostStrain)
-        onStatus("Metadata applied")
+    }
+
+    private fun moleculeInferredFromHost(molecule: MoleculeProperties, type: String?, strain: String?): MoleculeProperties {
+        val inference = HostMethylationInferenceRules.infer(type, strain)
+        val profile = inference.profile
+        val source = if (inference.matchedHost == null) MethylationSource.UNKNOWN else MethylationSource.INFERRED
+        return molecule.withMethylation(profile.dam, profile.dcm, profile.cpg, source)
     }
 
     private fun inferMethylationFromHost() {
-        val inference = HostMethylationInferenceRules.infer(hostTypeValue(), hostStrainField.text)
-        if (inference.matchedHost == null) {
-            loadingFields = true
-            try {
-                damCombo.selectedItem = MethylationState.UNKNOWN
-                dcmCombo.selectedItem = MethylationState.UNKNOWN
-                cpgCombo.selectedItem = MethylationState.UNKNOWN
-                methylationManuallyEdited = false
-            } finally {
-                loadingFields = false
-            }
-            onStatus("Host methylation is unknown; choose states manually")
-            return
+        commitPendingEdits()
+        val metadata = doc.seq.recordMetadata
+        val inference = HostMethylationInferenceRules.infer(metadata.labHostType, metadata.hostStrain)
+        doc.mutate("infer methylation") {
+            it.copy(molecule = moleculeInferredFromHost(it.molecule, metadata.labHostType, metadata.hostStrain))
         }
-        loadingFields = true
-        try {
-            damCombo.selectedItem = inference.profile.dam.asMethylationState()
-            dcmCombo.selectedItem = inference.profile.dcm.asMethylationState()
-            cpgCombo.selectedItem = inference.profile.cpg.asMethylationState()
-            methylationManuallyEdited = false
-        } finally {
-            loadingFields = false
-        }
-        onStatus(inference.matchedHost?.let { "Inferred methylation from $it" } ?: "Applied host methylation inference")
-    }
-
-    private fun addReference() {
-        val reference = JOptionPane.showInputDialog(this, "Citation, DOI, PMID, or URL:", "Add reference", JOptionPane.PLAIN_MESSAGE)
-            ?.trim()?.takeIf { it.isNotEmpty() } ?: return
-        val pubMed = NcbiClient.extractPubMedId(reference)
-        val canonical = NcbiClient.canonicalReferenceUrl(reference)
-        val isLink = canonical.startsWith("http://") || canonical.startsWith("https://")
-        doc.mutate("add reference") { seq ->
-            seq.withRecordMetadata {
-                copy(references = references + SequenceReference(
-                    reference = reference,
-                    pubMed = pubMed,
-                    sourceUrl = canonical.takeIf { isLink },
-                ))
-            }
-        }
-    }
-
-    private fun removeReference() {
-        val row = referencesTable.selectedRow
-        if (row < 0) return
-        val references = doc.seq.recordMetadata.references.toMutableList()
-        if (row < references.size) {
-            val removed = references.removeAt(row)
-            doc.mutate("remove reference") { seq -> seq.withRecordMetadata { copy(references = references) } }
-            onStatus("Removed ${removed.reference.ifBlank { "reference" }}")
-        }
-    }
-
-    private fun resolveReference() {
-        val row = referencesTable.selectedRow
-        if (row < 0) return
-        val reference = doc.seq.recordMetadata.references.getOrNull(row) ?: return
-        val id = reference.pubMed?.takeIf { it.isNotBlank() } ?: NcbiClient.extractPubMedId(reference.reference)
-        if (id == null) {
-            onStatus("Select a reference containing a PubMed ID or NCBI link")
-            return
-        }
-        val client = ncbiClient
-        if (client == null) {
-            onStatus("NCBI is not configured")
-            return
-        }
-        resolveReferenceButton.isEnabled = false
-        object : SwingWorker<NcbiPublication, Unit>() {
-            override fun doInBackground() = client.fetchPublication(id)
-            override fun done() {
-                resolveReferenceButton.isEnabled = true
-                runCatching { get() }.onSuccess { publication ->
-                    val references = doc.seq.recordMetadata.references.toMutableList()
-                    if (row in references.indices) {
-                        references[row] = references[row].copy(
-                            pubMed = publication.pubMed,
-                            authors = publication.authors.ifBlank { references[row].authors },
-                            title = publication.title.ifBlank { references[row].title },
-                            journal = publication.journal.ifBlank { references[row].journal },
-                            sourceUrl = publication.sourceUrl,
-                        )
-                        doc.mutate("resolve NCBI reference") { seq -> seq.withRecordMetadata { copy(references = references) } }
-                        onStatus("Resolved PubMed ${publication.pubMed}")
-                    }
-                }.onFailure { error -> onStatus("NCBI reference lookup failed: ${error.message ?: "unknown error"}") }
-            }
-        }.execute()
-    }
-
-    private fun selectedReferenceUrl(): String? {
-        val row = referencesTable.selectedRow
-        val reference = doc.seq.recordMetadata.references.getOrNull(row) ?: return null
-        return reference.sourceUrl ?: reference.pubMed?.let(NcbiClient::pubMedUrl)
-            ?: NcbiClient.canonicalReferenceUrl(reference.reference).takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        onStatus(inference.matchedHost?.let { "Inferred methylation from $it" }
+            ?: "Host methylation is unknown; choose states manually")
     }
 
     private fun methylationChoice(label: String, combo: JComboBox<MethylationState>): JPanel = JPanel(BorderLayout(2, 0)).apply {
@@ -779,14 +795,14 @@ class InfoPanel(
     }
 
     private fun refreshHostStrainSuggestions() {
-        val current = hostStrainField.text.ifBlank { hostStrainCombo.selectedItem?.toString().orEmpty() }
+        val current = hostStrainField.text
         val values = hostSuggestionValues()
             .distinctBy { it.trim().lowercase() }
             .toTypedArray()
         loadingFields = true
         try {
             hostStrainCombo.model = DefaultComboBoxModel(values)
-            selectHostStrainSuggestion(current ?: hostStrainField.text)
+            selectHostStrainSuggestion(current)
         } finally {
             loadingFields = false
         }
@@ -970,20 +986,10 @@ class InfoPanel(
         if (seq.molecule.cpgState == MethylationState.UNKNOWN) add("CpG?")
     }.joinToString(", ").ifBlank { "none" }
 
-    private fun rename() {
-        val newName = nameField.text.trim()
-        if (newName.isNotEmpty() && newName != doc.seq.name) doc.mutate("rename") { it.withName(newName) }
-    }
-
-    /** Sets the name field and applies it (undoable); used by tests. */
+    /** Commits a name edit through the same path as the field's Enter action. */
     fun renameTo(newName: String) {
         nameField.text = newName
-        rename()
-    }
-
-    private fun setDescription() {
-        val text = descriptionField.text
-        if (text != doc.seq.description) doc.mutate("edit description") { it.copy(description = text) }
+        commitField(nameField)
     }
 
     private fun sequenceClassRenderer(): DefaultListCellRenderer = object : DefaultListCellRenderer() {
@@ -1030,12 +1036,6 @@ class InfoPanel(
         MethylationState.METHYLATED -> true
         MethylationState.UNMETHYLATED -> false
         else -> null
-    }
-
-    private fun Boolean?.asMethylationState(): MethylationState = when (this) {
-        true -> MethylationState.METHYLATED
-        false -> MethylationState.UNMETHYLATED
-        null -> MethylationState.UNKNOWN
     }
 
     private fun constraints(

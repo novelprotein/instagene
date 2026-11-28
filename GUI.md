@@ -50,18 +50,18 @@ their own Java 21+ runtime.
 ## Building and Running
 
 ```bash
-./gradlew build
-./gradlew :app-gui:runGui
-./gradlew :app-cli:runCli --args="help"
-./gradlew :app-web:runWeb
+python scripts/check-build.py
+python scripts/run.py gui
+python scripts/run.py cli --args="help"
+python scripts/run.py web
 ```
 
 Desktop packages are built per target OS:
 
 ```bash
-./gradlew :app-gui:jpackage -PjpackageType=DEB
-./gradlew :app-gui:jpackage -PjpackageType=RPM
-./gradlew :app-gui:jpackageAppImageZip -PjpackageType=APP_IMAGE
-./gradlew :app-gui:jpackage -PjpackageType=MSI
-./gradlew :app-gui:jpackage -PjpackageType=DMG
+python scripts/gradle.py :app-gui:jpackage -PjpackageType=DEB
+python scripts/gradle.py :app-gui:jpackage -PjpackageType=RPM
+python scripts/gradle.py :app-gui:jpackageAppImageZip -PjpackageType=APP_IMAGE
+python scripts/gradle.py :app-gui:jpackage -PjpackageType=MSI
+python scripts/gradle.py :app-gui:jpackage -PjpackageType=DMG
 ```

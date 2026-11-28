@@ -19,7 +19,7 @@ body {
 
 header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 12px;
   padding: 14px 20px;
   background: var(--panel);
@@ -27,6 +27,7 @@ header {
 }
 
 h1 { margin: 0; font-size: 20px; }
+.logo { flex-shrink: 0; object-fit: contain; }
 h2 { margin: 0 0 8px; font-size: 15px; color: var(--muted); }
 
 .tag { color: var(--muted); font-size: 12px; }

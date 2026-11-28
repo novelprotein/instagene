@@ -82,6 +82,7 @@ object GenBank {
             // InstaGene key is emitted as IG_SAMPLE_SO on write. Normalize
             // both spellings on read so source citations survive a round trip.
             "IG_SAMPLE_SO" -> "IG_SAMPLE_SOURCE"
+            "IG_NCBI_ACC", "ONLINE_ACCES" -> "ONLINE_ACCESSION"
             else -> key
         }
 
@@ -170,7 +171,8 @@ object GenBank {
                         val parts = keywordLine.split(Regex("\\s+")).filter { it.isNotEmpty() }
                         if (parts.size > 1) name = parts[1]
                         if (keywordLine.contains("circular", ignoreCase = true)) topology = Topology.CIRCULAR
-                        if (Regex("\\b(?:mRNA|RNA)\\b", RegexOption.IGNORE_CASE).containsMatchIn(keywordLine)) kind = SeqKind.RNA
+                        if (parts.getOrNull(3).equals("aa", ignoreCase = true)) kind = SeqKind.PROTEIN
+                        else if (Regex("\\b(?:mRNA|RNA)\\b", RegexOption.IGNORE_CASE).containsMatchIn(keywordLine)) kind = SeqKind.RNA
                         locusDivision = LOCUS_DIVISION.find(keywordLine)?.groupValues?.get(1)
                             ?.takeIf(String::isNotBlank)
                         locusDivision?.let { metadata["DIVISION"] = it }
@@ -292,7 +294,9 @@ object GenBank {
         if (!sawTerminator) throw SeqIOException("GenBank input is missing the record terminator '//'")
         val seqBases = bases.toString().uppercase()
         if (seqBases.isEmpty() && !sawContig) throw SeqIOException("GenBank input contains no sequence bases")
-        if (kind == SeqKind.DNA) kind = Fasta.detectKind(seqBases)
+        name = metadata["IG_NAME"]?.takeIf(String::isNotBlank) ?: name
+        kind = SeqKind.entries.firstOrNull { it.name == metadata["IG_KIND"] }
+            ?: if (kind == SeqKind.DNA) Fasta.detectKind(seqBases) else kind
         val parsedFeatures = if (seqBases.isEmpty()) {
             features
         } else {
@@ -387,7 +391,9 @@ object GenBank {
 
     /** Serializes [seq] as a GenBank flat file, with its features and topology. */
     fun write(seq: Seq): String = buildString {
-        val molecule = if (seq.kind == SeqKind.RNA) "RNA" else "DNA"
+        val molecule = if (seq.kind == SeqKind.PROTEIN) "" else seq.kind.name
+        val unit = if (seq.kind == SeqKind.PROTEIN) "aa" else "bp"
+        val locusName = seq.name.takeWhile { !it.isWhitespace() }.take(16).ifBlank { "unnamed" }
         val shape = if (seq.isCircular) "circular" else "linear  "
         val locusDate = seq.recordMetadata.modifiedAt?.let(::formatLocusDate)
             ?: seq.recordMetadata.createdAt?.let(::formatLocusDate)
@@ -398,13 +404,17 @@ object GenBank {
             locusDate,
         ).joinToString(" ")
         append(
-            "LOCUS       %-16s%9d bp    %-6s  %-9s%s\n".format(
-                seq.name.take(16), seq.length, molecule, shape,
+            "LOCUS       %-16s%9d %s    %-6s  %-9s%s\n".format(
+                locusName, seq.length, unit, molecule, shape,
                 if (locusSuffix.isBlank()) "" else " $locusSuffix",
             )
         )
         append("DEFINITION  ${seq.description.ifBlank { seq.name }}\n")
         val stateMetadata = buildMap {
+            if (locusName != seq.name) put("IG_NAME", seq.name)
+            if (seq.kind == SeqKind.DNA && Fasta.detectKind(seq.bases) != SeqKind.DNA) put("IG_KIND", seq.kind.name)
+            seq.metadata[SequenceIdentity.SEGUID_KEY]?.let { put(SequenceIdentity.SEGUID_KEY, it) }
+            seq.metadata[ReferenceCitations.HIGH_WATER_KEY]?.let { put(ReferenceCitations.HIGH_WATER_KEY, it) }
             put("IG_STRANDS", seq.molecule.strandedness.name)
             put("IG_DAM", if (seq.molecule.damState == MethylationState.UNKNOWN) "unknown" else seq.molecule.damMethylated.toString())
             put("IG_DCM", if (seq.molecule.dcmState == MethylationState.UNKNOWN) "unknown" else seq.molecule.dcmMethylated.toString())
@@ -428,7 +438,10 @@ object GenBank {
         val editedHeaderKeys = setOf(
             "LOCUS", "DEFINITION", "FEATURES", "ORIGIN", "SOURCE", "ORGANISM",
             "COMMENT", "REFERENCE", "AUTHORS", "TITLE", "JOURNAL", "PUBMED", "MEDLINE", "DBLINK",
-            "DIVISION", "IG_FREE_REF", "IG_REFURL",
+            "DIVISION", "IG_FREE_REF", "IG_FREEFORM_REFERENCE", "IG_REFURL", "IG_REFERENCE_URL",
+            "IG_NAME", "IG_KIND", SequenceIdentity.SEGUID_KEY, "ONLINE_ACCESSION", "ONLINE_ACCES", "IG_NCBI_ACC",
+            "IG_AUTHOR", "IG_NACAT", "IG_NUCLEIC_ACID_CATEGORY", "IG_HOSTTYPE", "IG_LAB_HOST_TYPE",
+            "IG_STRAIN", "IG_HOST_STRAIN",
         )
         val metadata = seq.metadata.filterKeys {
             it !in editedHeaderKeys && it !in stateMetadata.keys
@@ -442,6 +455,7 @@ object GenBank {
         appendHeaderField("ACCESSION", accession)
         structuredFields.filter { it.key != "ACCESSION" }.forEach { appendHeaderField(it.key, it.value) }
         metadata.filterKeys { it != "ACCESSION" }.forEach { (key, value) -> appendHeaderField(key, value) }
+        seq.metadata["ONLINE_ACCESSION"]?.let { appendHeaderField("IG_NCBI_ACC", it) }
         val source = seq.recordMetadata.source ?: seq.metadata["SOURCE"]
         source?.takeIf(String::isNotBlank)?.let { appendHeaderField("SOURCE", it) }
         val organism = seq.recordMetadata.organism ?: seq.metadata["ORGANISM"]

@@ -1,113 +1,63 @@
-# InstaGene build scripts
+# InstaGene Python automation
 
-Convenience wrappers around the Gradle wrapper for the five Gradle subprojects.
-Every script picks a **target** with its first positional argument:
+Use Python 3.12 or newer on Windows, macOS, and Linux. No Bash, PowerShell,
+`curl`, or `jq` is needed for the Python scripts. Git itself uses tiny POSIX
+launchers solely to locate Python for the hooks. Gradle's supplied wrappers stay
+unchanged; the Python runner selects the correct wrapper for the operating system.
 
-| Target   | Module      | Compile task(s)                    | Test filter (in `:tests`)            |
-| -------- | ----------- | ---------------------------------- | ------------------------------------ |
-| `engine` | `:engine`   | `:engine:compileKotlin`            | `org.instagene.core.*`               |
-| `cli`    | `:app-cli`  | `:app-cli:compileKotlin`           | `org.instagene.app.cli.*`            |
-| `gui`    | `:app-gui`  | `:app-gui:compileKotlin`           | `org.instagene.app.gui.*`            |
-| `web`    | `:app-web`  | `:app-web:compileKotlin`           | `org.instagene.app.web.*`            |
-| `all`    | every module | `compileKotlin compileTestKotlin`  | no filter (full suite)               |
+| Command | Behavior |
+| --- | --- |
+| `python scripts/compile.py [target]` | Compile main and test sources; default `all`. |
+| `python scripts/test.py [target]` | Run JVM tests; `all` also runs every Python automation test. |
+| `python scripts/run.py [target]` | Run `gui` (default), `cli`, or `web`; the engine is a library. |
+| `python scripts/package.py TYPE` | Build DEB, RPM, MSI, DMG, or APP_IMAGE on its native host. |
+| `python scripts/gradle.py TASK...` | Run other Gradle tasks through the script layer. |
+| `python scripts/check-build.py` | Fresh full Python/JVM tests, then the complete build. |
+| `python scripts/check-ci.py` | Full build gate, strict docs, and supported distribution checks. |
+| `python scripts/check-docs.py` | Strict MkDocs build using `docs/requirements.txt`. |
+| `python scripts/check-distributions.py` | Verify JAR, CLI ZIP, associations, and canonical logo formats; Linux also checks DEB/app-image. |
+| `python scripts/install-hooks.py` | Enable hooks and save this Python interpreter for IDE commits. |
+| `python scripts/test-hooks.py` | Run only the isolated Git hook integration tests. |
+| `python scripts/setup-9router.py` | Verify an existing remote HTTPS gateway and print IDE setup steps. |
 
-Both a POSIX shell script (`.sh`, for macOS/Linux/WSL) and a Windows batch
-script (`.bat`) are provided for each task; run them from anywhere in the repo
-from the project root (they `cd` to the repo root themselves).
+Compile/test targets are `engine`, `cli`, `gui`, `web`, and `all`. Extra arguments
+after the target are passed unchanged to Gradle, for example:
 
-All scripts forward any extra arguments after the target straight to Gradle, so
-flags like `--offline`, `--info` or `--tests "com.foo.BarTest"` keep working.
-
-## Compile
-
-```sh
-scripts/compile.sh [target]      # macOS/Linux/WSL
-scripts\compile.bat [target]     # Windows
+```text
+python scripts/test.py gui --tests org.instagene.app.gui.ApplicationIconsTest
+python scripts/run.py cli --args="help"
+python scripts/gradle.py :app-cli:bench
 ```
 
-Default target is `all`. Verbosity is reduced with `--quiet` and `--console=plain`
-so only errors and warnings are printed.
+The scripts work from any working directory. `JAVA_HOME` overrides the
+repository-local `instagene.javaHome` Git setting. `INSTAGENE_PYTHON` overrides
+`instagene.python`; otherwise child scripts use the current interpreter. Configure
+these paths for IDE commits if needed:
 
-```sh
-scripts/compile.sh               # compile main + test sources of every module
-scripts/compile.sh engine        # engine library only
-scripts/compile.sh gui           # desktop GUI only
-scripts/compile.sh cli           # CLI only
-scripts/compile.sh web           # web front-end only
+```text
+git config --local instagene.javaHome "C:/path/to/jdk-21"
+python -m pip install -r docs/requirements.txt
+python scripts/install-hooks.py
 ```
 
-## Test
+Normal commits require fully staged tracked changes. Missing prerequisites,
+failed checks, and changes to tracked files or the staged snapshot during checks
+block the commit. The hook has no merge, cherry-pick, or revert exceptions. Git's
+explicit `--no-verify` bypass remains available. Checks do not install dependencies.
+Native Windows/macOS installer behavior remains covered by platform CI; opt-in
+performance and memory tests keep their normal exclusions.
 
-```sh
-scripts/test.sh [target]         # macOS/Linux/WSL
-scripts\test.bat [target]        # Windows
-```
+CI and release workflows call `benchmarks.py`, `smoke.py`, `publish-docs.py`,
+`release.py`, and `workflow.py`. Gradle calls `repack-deb.py` when adding the
+native launcher to a Linux package. Publication commands are only used by the
+corresponding authorized workflow jobs; the local gate never deploys or publishes.
 
-Default target is `all`, which runs the full suite of the `:tests` module. A
-target selects the matching subset through Gradle `--tests` filters, so you get
-a quick iteration loop for one front-end:
-
-```sh
-scripts/test.sh                  # full suite
-scripts/test.sh engine           # engine (org.instagene.core.*)
-scripts/test.sh gui              # GUI tests               (org.instagene.app.gui.*)
-scripts/test.sh cli              # CLI tests               (org.instagene.app.cli.*)
-scripts/test.sh web              # web-server tests        (org.instagene.app.web.*)
-```
-
-Extra test options are forwarded, for example:
-
-```sh
-scripts/test.sh engine --tests "org.instagene.core.SeqIOTest"
-```
-
-## Run
-
-```sh
-scripts/run.sh [target]          # macOS/Linux/WSL
-scripts\run.bat [target]         # Windows
-```
-
-Launches one front-end. The default is `gui`. The **engine has no run task** —
-it is a reusable library consumed by the front-ends, so it only appears in
-compile/test, never in run.
-
-```sh
-scripts/run.sh                   # desktop GUI
-scripts/run.sh cli               # command line
-scripts/run.sh web               # local web server
-```
-
-Run output is quiet (`--quiet` + `--console=plain`), which suppresses Gradle's
-own noise while the application's own stdout remains visible (it's logged at
-QUIET level). Program arguments can be passed the Gradle way, e.g.
-`scripts/run.sh cli --args="version --verbose"`.
-
-## Other scripts in this directory
-
-| Script                    | Purpose                                                            |
-| ------------------------- | ------------------------------------------------------------------ |
-| `install-hooks.sh`        | Installs the repo git hooks (`.githooks/`) via `core.hooksPath`.   |
-| `check-ci.sh`             | Runs the complete local gate: build/tests, docs, distributions, hook tests. |
-| `check-build.sh`          | Runs fresh full tests and the full build; shared by the hook and CI. |
-| `check-env.sh`            | Shared runtime selection sourced by the check scripts.             |
-| `test-hooks.py`           | Exercises real Git hooks in temporary repositories using check stubs. |
-| `check-docs.sh`           | Builds the MkDocs site in strict mode.                             |
-| `check-distributions.sh`  | Verifies standalone JARs, CLI distribution ZIPs and file associations. |
-| `package.sh`              | Builds a native GUI installer (`DEB`, `MSI` or `DMG`) on its target OS. |
-
-Install the gate with `bash scripts/install-hooks.sh`. Stage all tracked changes
-before committing; the hook blocks commits if checks fail or tracked/staged files
-change during validation. Tests run with `--rerun`, including when Gradle has cached
-results. No merge, cherry-pick, or revert exception applies.
-
-Run `bash scripts/check-ci.sh` manually without staging or committing. It requires
-JDK 21, Python 3.12, and the dependencies from `docs/requirements.txt`. For IDE
-commits, configure `git config --local instagene.javaHome "/path/to/jdk-21"` and
-`git config --local instagene.python "/path/to/python"`. Environment variables
-`JAVA_HOME` and `INSTAGENE_PYTHON` take precedence. Missing tools block checks;
-the gate does not install dependencies.
-
-Local distribution checks cover portable artifacts and file associations, plus
-Linux packaging on Linux. Windows/macOS native installers and differences between
-operating systems remain in CI. Opt-in performance and memory tests stay excluded.
+The sole icon artwork is `app-gui/src/native-package/icons/logo.png`. Gradle
+bundles it as a GUI resource and derives ICO/ICNS files under `app-gui/build/`.
+The welcome screen, About dialog, and window icons use that bundled resource.
+The web build bundles the same PNG for its header and favicon. The MkDocs
+branding hook includes the original PNG as `logo.png` for documentation and
+benchmark-page branding; the README references the source directly. Update only
+the canonical PNG when changing the artwork, then rebuild each distribution.
+No Python runtime is required by the distributed GUI or native CLI.
+The installed Linux terminal launcher remains a native shell bootstrap for that reason.

@@ -9,6 +9,9 @@ import org.instagene.app.gui.document.SeqDocument
 import org.instagene.app.gui.prefs.*
 import org.instagene.app.gui.tool.sequence.SequenceInteraction
 import org.instagene.app.gui.tool.sequence.SequenceObject
+import org.instagene.app.gui.tool.sequence.SequenceContextAction
+import org.instagene.app.gui.tool.sequence.SequenceContextTarget
+import org.instagene.app.gui.tool.sequence.addSequenceContextActions
 import org.instagene.core.feature.FeatureDefinition
 import org.instagene.core.feature.FeatureLibrary
 import org.instagene.core.feature.FeatureTranslationResult
@@ -46,8 +49,10 @@ class FeaturesPanel(
     private var docListener: SeqDocument.Listener? = null
 
     var interaction: SequenceInteraction? = null
+    internal var onContextAction: ((SequenceContextTarget, SequenceContextAction) -> Unit)? = null
     var onStateChanged: () -> Unit = {}
     var onDesignPrimers: (Int, Int) -> Unit = { _, _ -> }
+    var onCiteFeatures: ((SeqDocument, Set<Int>, Boolean) -> Unit)? = null
     private var retainedFeature: Feature? = null
     private var retainedRow = 0
     private data class PanelState(val query: String, val type: String?, val feature: Feature?, val row: Int, val scroll: java.awt.Point)
@@ -84,7 +89,7 @@ class FeaturesPanel(
     init {
         border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
 
-        featureTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION)
+        featureTable.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION)
         featureTable.rowHeight = maxOf(24, featureTable.getFontMetrics(featureTable.font).height + 8)
         featureTable.autoCreateRowSorter = true
         featureTable.addMouseListener(object : java.awt.event.MouseAdapter() {
@@ -95,7 +100,7 @@ class FeaturesPanel(
             override fun actionPerformed(e: java.awt.event.ActionEvent) = revealSelectedFeature()
         })
         featureTable.selectionModel.addListSelectionListener(rowSelectionListener)
-        featureTable.installRowContextMenu { row -> featurePopup(row?.let(featureTable::convertRowIndexToModel)) }
+        featureTable.installRowContextMenu(preserveSelection = true, popupForRow = ::featurePopup)
 
         add(buildButtons(), BorderLayout.NORTH)
         add(JScrollPane(featureTable), BorderLayout.CENTER)
@@ -255,13 +260,19 @@ ${it.notes}"""
     }
 
     private fun featurePopup(row: Int?): JPopupMenu = JPopupMenu().apply {
-        val hasRow = row in doc.seq.features.indices
+        val source = doc
+        val sequence = source.seq
+        val modelRow = row ?: -1
+        val feature = sequence.features.getOrNull(modelRow)
+        val hasRow = feature != null
+        val citationRows = featureTable.selectedRows.map(featureTable::convertRowIndexToModel).toSet()
+        fun current() = doc === source && doc.seq === sequence
         val canAddSelection = doc.hasSelection && doc.selectionEnd > doc.selectionStart
         add(ContextMenus.item(
             "Add Feature from Selection…",
             "Annotate the currently selected bases as a new feature.",
             canAddSelection,
-        ) { addFeatureDialog() })
+        ) { if (current()) addFeatureDialog() })
         add(ContextMenus.item(
             "Add Feature Manually…",
             "Create a feature by typing 1-based start and end coordinates.",
@@ -273,18 +284,18 @@ ${it.notes}"""
             doc.seq.kind != SeqKind.PROTEIN && doc.seq.length > 0,
         ) { autoAnnotateDialog() })
         addSeparator()
-        add(ContextMenus.item(
-            "Reveal Feature",
-            "Select this feature's bases in the sequence viewer.",
-            hasRow,
-        ) { revealFeature(row ?: -1) })
+        if (onContextAction == null) {
+            add(ContextMenus.item("Reveal Feature", "Select this feature's bases in the sequence viewer.", hasRow) {
+                if (current()) revealFeature(modelRow)
+            })
+        }
         add(ContextMenus.item(
             "Copy Feature Bases",
             "Copy the bases covered by this feature.",
             hasRow,
         ) {
-            doc.seq.features.getOrNull(row ?: -1)?.let { feature ->
-                ContextMenus.copyToClipboard(doc.seq.sub(feature.start, feature.end))
+            if (current() && feature != null) {
+                ContextMenus.copyToClipboard(sequence.sub(feature.start, feature.end))
             }
         })
         add(ContextMenus.item(
@@ -292,30 +303,41 @@ ${it.notes}"""
             "Copy the selected feature name, type, range, strand, and notes.",
             hasRow,
         ) {
-            doc.seq.features.getOrNull(row ?: -1)?.let { feature ->
+            if (current() && feature != null) {
                 ContextMenus.copyToClipboard("${feature.name}\t${feature.type}\t${feature.displayRange()}\t${feature.strand.symbol}\t${feature.notes}")
             }
         })
-        add(ContextMenus.item(
-            "Edit Element…",
-            "Edit this feature's name, type, coordinates, strand, color, visibility, order, and description.",
-            hasRow,
-        ) { editFeatureElement(row ?: -1) })
+        if (onContextAction == null) {
+            add(ContextMenus.item("Edit Element…", "Edit this feature's annotation.", hasRow) {
+                if (current()) editFeatureElement(modelRow)
+            })
+            add(ContextMenus.item("Validate Reading Frame", "Inspect translation using annotated coordinates.",
+                hasRow && sequence.kind != SeqKind.PROTEIN) {
+                if (current()) showFeatureTranslation(modelRow)
+            })
+        } else if (hasRow) {
+            addSequenceContextActions(doc, feature, inFeaturesTable = true, onAction = onContextAction)
+            addSeparator()
+        }
+        onCiteFeatures?.let { cite ->
+            addSeparator()
+            add(ContextMenus.item("Cite with existing reference…", "Cite a reference on the selected features.",
+                hasRow && (sequence.recordMetadata.references.isNotEmpty() || sequence.recordMetadata.freeformReferences.isNotEmpty()),
+            ) { if (current()) cite(source, citationRows, false) })
+            add(ContextMenus.item("Add reference and cite…", "Create a reference for the selected features.", hasRow,
+            ) { if (current()) cite(source, citationRows, true) })
+            addSeparator()
+        }
         add(ContextMenus.item(
             "Save Feature to Library",
             "Save this feature and its source bases to the reusable library.",
             savableFeature(row ?: -1) != null,
-        ) { saveFeature(row ?: -1) })
-        add(ContextMenus.item(
-            "Validate Reading Frame",
-            "Translate this feature from its annotated coordinates and inspect linked codon positions.",
-            hasRow && doc.seq.kind != SeqKind.PROTEIN,
-        ) { showFeatureTranslation(row ?: -1) })
+        ) { if (current()) saveFeature(modelRow) })
         add(ContextMenus.item(
             "Delete",
             "Remove this feature from the current sequence.",
             hasRow,
-        ) { deleteFeature(row ?: -1) })
+        ) { if (current()) deleteFeature(modelRow) })
     }
 
     /** Exposed for tests: whether "Add Feature from Selection..." is currently enabled. */
@@ -420,7 +442,7 @@ ${it.notes}"""
     /** Exposed for tests: the current summary or confirmation text. */
     fun summaryText(): String = summary.text
 
-    private fun showFeatureTranslation(row: Int) {
+    internal fun showFeatureTranslation(row: Int) {
         val result = validateFeatureTranslation(row) ?: return
         val details = JTextArea(FeatureTranslations.summary(result), 20, 76).apply {
             isEditable = false
@@ -954,7 +976,7 @@ ${it.notes}"""
     }
 
     /** Opens the visible GUI editor for every editable field of the selected feature. */
-    private fun editFeatureElement(row: Int) {
+    internal fun editFeatureElement(row: Int) {
         val feature = doc.seq.features.getOrNull(row) ?: return
         val nameField = JTextField(feature.name, 20)
         val typeField = JComboBox(TYPES.toTypedArray()).apply {

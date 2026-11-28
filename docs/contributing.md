@@ -10,20 +10,20 @@ Requirements:
 
 - JDK 21;
 - Python 3.12 with `python3 -m pip install -r docs/requirements.txt`;
-- Bash (Git Bash on Windows).
+- Git (its standard shell is used only to bootstrap Git hooks).
 
 ~~~bash
 git clone https://github.com/novelprotein/instagene.git
 cd instagene
-bash scripts/check-ci.sh
+python scripts/check-ci.py
 ~~~
 
-On Windows, run the shell scripts in Git Bash.
+Use the same Python commands in PowerShell, Command Prompt, or a POSIX shell.
 
 Install the repository hooks to enforce checks for Git and IDE commits:
 
 ~~~bash
-bash scripts/install-hooks.sh
+python scripts/install-hooks.py
 ~~~
 
 The pre-commit hook runs a fresh full test suite, the full Gradle build, strict
@@ -62,7 +62,7 @@ The engine must not reference org.instagene.app, and front ends must not
 depend on one another. Check the rule with:
 
 ~~~bash
-bash scripts/compile.sh all verifySeparation
+python scripts/compile.py all verifySeparation
 ~~~
 
 ## Tests and regression coverage
@@ -70,7 +70,7 @@ bash scripts/compile.sh all verifySeparation
 Run the complete gate before opening a pull request:
 
 ~~~bash
-bash scripts/check-ci.sh
+python scripts/check-ci.py
 ~~~
 
 Every bug fix should include a focused regression test. Headless Swing tests
@@ -88,7 +88,7 @@ implementation and tests explicitly support them.
 Build the documentation with:
 
 ~~~bash
-bash scripts/check-docs.sh
+python scripts/check-docs.py
 ~~~
 
 The screenshots in `docs/screenshots/` are documentation assets. Use
@@ -101,7 +101,7 @@ avoid moving heavy computation onto Swing’s event dispatch thread.
 
 Before opening a pull request:
 
-1. run `bash scripts/check-ci.sh` for the complete local gate;
+1. run `python scripts/check-ci.py` for the complete local gate;
 2. run `python3 scripts/test-hooks.py` when changing hook or gate behavior;
 3. describe user-visible behavior and limitations in the pull request.
 
@@ -110,8 +110,8 @@ Before opening a pull request:
 Run the CLI benchmark task locally:
 
 ~~~bash
-./gradlew :app-cli:bench
-./gradlew :app-cli:bench -Pinput=sequence.fa
+python scripts/gradle.py :app-cli:bench
+python scripts/gradle.py :app-cli:bench -Pinput=sequence.fa
 ~~~
 
 The CI workflow records benchmark output. Benchmark numbers depend on hardware,

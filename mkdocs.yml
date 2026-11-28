@@ -4,8 +4,13 @@ site_url: https://novelprotein.github.io/instagene
 repo_url: https://github.com/novelprotein/instagene
 repo_name: novelprotein/instagene
 
+hooks:
+  - scripts/docs-branding.py
+
 theme:
   name: material
+  logo: logo.png
+  favicon: logo.png
   palette:
     - scheme: default
       primary: teal

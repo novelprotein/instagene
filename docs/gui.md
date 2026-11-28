@@ -15,7 +15,7 @@ Applications folder, or Linux application menu. You can also launch it from a
 terminal:
 
 ~~~bash
-./gradlew :app-gui:runGui
+python scripts/run.py gui
 java -Xmx8g -jar instagene-gui.jar
 instagene gui plasmid.gb
 ~~~
@@ -42,8 +42,8 @@ retain their specialized font controls.
 2. Confirm the record identity and molecule properties on **Info**.
 3. Use **Map** for a circular overview or **Sequence** for base-level work.
 4. Review or create annotations in **Features**.
-5. Check restriction sites in **Enzyme** before choosing an assembly strategy.
-6. Design primers in **Primers**, then save them to **Library** if they should
+5. Check restriction sites in **Analysis → Design & Clone → Restriction Digest** before choosing an assembly strategy.
+6. Design primers in **Analysis → Design & Clone → Primers**, then save them to **Library** if they should
    be reused.
 7. Use **Analysis** for higher-level calculations and workflows.
 8. Use **History** to review edits and recorded project operations.
@@ -127,7 +127,7 @@ controls. Save before closing if the edit should be retained.
 
 ### Enzyme
 
-The Enzyme tab lists the enabled restriction-enzyme catalog and the cut count
+**Analysis → Design & Clone → Restriction Digest** lists the enabled restriction-enzyme catalog and the cut count
 for the active sequence. Select an enzyme to inspect individual sites, check
 enzymes for a working digest, and review the resulting fragments. The panel
 also supports custom enzyme definitions and catalog preferences. Large-sequence
@@ -197,7 +197,7 @@ annotation guide**.
 
 ### Primers
 
-![Primers tab showing an amplicon and designed primer pair](screenshots/primers.png)
+![Primers workspace showing an amplicon and designed primer pair](screenshots/primers.png)
 
 Primers designs candidates for a selected or explicitly entered amplicon. Set
 the target melting temperature, inspect length, Tm, GC content, and sequence,

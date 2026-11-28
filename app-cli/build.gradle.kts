@@ -58,7 +58,7 @@ tasks.register<JavaExec>("runCli") {
 
 tasks.register<JavaExec>("bench") {
     group = "application"
-    description = "Run performance benchmarks. Usage: ./gradlew :app-cli:bench [-Pinput=sequence.fa]"
+    description = "Run performance benchmarks. Usage: python scripts/gradle.py :app-cli:bench [-Pinput=sequence.fa]"
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("org.instagene.app.cli.CliMainKt")
     val input = providers.gradleProperty("input").orNull

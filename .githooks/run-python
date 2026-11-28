@@ -1,0 +1,16 @@
+#!/bin/sh
+# Bootstrap only; all hook behavior lives in Python.
+hook="$1"
+shift
+root="$(git rev-parse --show-toplevel)" || exit 1
+python="${INSTAGENE_PYTHON:-$(git config --get instagene.python)}"
+if [ -n "$python" ]; then
+    exec "$python" "$root/scripts/$hook.py" "$@"
+fi
+for python in python3 python; do
+    if command -v "$python" >/dev/null 2>&1 && "$python" -c 'import sys; sys.exit(sys.version_info < (3,12))' >/dev/null 2>&1; then
+        exec "$python" "$root/scripts/$hook.py" "$@"
+    fi
+done
+echo 'Python 3.12 is required. Set git config --local instagene.python to its executable path.' >&2
+exit 1

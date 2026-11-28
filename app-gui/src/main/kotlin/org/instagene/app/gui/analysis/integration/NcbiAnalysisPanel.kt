@@ -27,7 +27,9 @@ internal class NcbiAnalysisPanel(
         name = "ncbiSharedQuery"
         toolTipText = "Enter an NCBI search term, nucleotide sequence, or GenBank accession."
     }
-    private val querySource = JComboBox(arrayOf("Typed term", "Selected bases", "Whole sequence"))
+    private val querySource = JComboBox(arrayOf("Typed term", "Selected bases", "Whole sequence")).apply {
+        name = "ncbiQuerySource"
+    }
     private val nucleotideModel = tableModel("Accession", "Title", "Organism", "Length", "Molecule type")
     private val nucleotideTable = JTable(nucleotideModel)
     private val blastModel = tableModel(
@@ -140,6 +142,10 @@ internal class NcbiAnalysisPanel(
             JLabel("Result cache"), cacheMode,
             searchButton, fetchButton, blastButton,
         )
+
+    fun useSelectedRegion() {
+        querySource.selectedIndex = 1
+    }
 
     override fun refreshDocument() {
         val state = currentQueryState()
