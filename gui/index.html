@@ -22,8 +22,8 @@
         
       
       
-      <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <link rel="icon" href="../logo.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -96,8 +96,7 @@
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href=".." title="InstaGene" class="md-header__button md-logo" aria-label="InstaGene" data-md-component="logo">
       
-  
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+  <img src="../logo.png" alt="logo">
 
     </a>
     <label class="md-header__button md-icon" for="__drawer">
@@ -234,8 +233,7 @@
   <label class="md-nav__title" for="__drawer">
     <a href=".." title="InstaGene" class="md-nav__button md-logo" aria-label="InstaGene" data-md-component="logo">
       
-  
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+  <img src="../logo.png" alt="logo">
 
     </a>
     InstaGene
@@ -1257,7 +1255,7 @@ bundle their Java runtime. The portable JAR requires Java 21 or newer.</p>
 <p>Most users launch the installed application from the Windows Start menu, macOS
 Applications folder, or Linux application menu. You can also launch it from a
 terminal:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>./gradlew<span class="w"> </span>:app-gui:runGui
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>python<span class="w"> </span>scripts/run.py<span class="w"> </span>gui
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>java<span class="w"> </span>-Xmx8g<span class="w"> </span>-jar<span class="w"> </span>instagene-gui.jar
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>instagene<span class="w"> </span>gui<span class="w"> </span>plasmid.gb
 </code></pre></div>
@@ -1280,8 +1278,8 @@ retain their specialized font controls.</p>
 <li>Confirm the record identity and molecule properties on <strong>Info</strong>.</li>
 <li>Use <strong>Map</strong> for a circular overview or <strong>Sequence</strong> for base-level work.</li>
 <li>Review or create annotations in <strong>Features</strong>.</li>
-<li>Check restriction sites in <strong>Enzyme</strong> before choosing an assembly strategy.</li>
-<li>Design primers in <strong>Primers</strong>, then save them to <strong>Library</strong> if they should
+<li>Check restriction sites in <strong>Analysis → Design &amp; Clone → Restriction Digest</strong> before choosing an assembly strategy.</li>
+<li>Design primers in <strong>Analysis → Design &amp; Clone → Primers</strong>, then save them to <strong>Library</strong> if they should
    be reused.</li>
 <li>Use <strong>Analysis</strong> for higher-level calculations and workflows.</li>
 <li>Use <strong>History</strong> to review edits and recorded project operations.</li>
@@ -1352,7 +1350,7 @@ segments and primer bindings are clipped or shifted with edits. Use the Edit
 menu for reversible changes, keyboard selection, clipboard operations, and zoom
 controls. Save before closing if the edit should be retained.</p>
 <h3 id="enzyme">Enzyme<a class="headerlink" href="#enzyme" title="Permanent link">&para;</a></h3>
-<p>The Enzyme tab lists the enabled restriction-enzyme catalog and the cut count
+<p><strong>Analysis → Design &amp; Clone → Restriction Digest</strong> lists the enabled restriction-enzyme catalog and the cut count
 for the active sequence. Select an enzyme to inspect individual sites, check
 enzymes for a working digest, and review the resulting fragments. The panel
 also supports custom enzyme definitions and catalog preferences. Large-sequence
@@ -1411,7 +1409,7 @@ molecule chemistry; GFF3 is annotation-centric and should be checked against
 its associated sequence. The same short guide is available in <strong>Help → Feature
 annotation guide</strong>.</p>
 <h3 id="primers">Primers<a class="headerlink" href="#primers" title="Permanent link">&para;</a></h3>
-<p><img alt="Primers tab showing an amplicon and designed primer pair" src="../screenshots/primers.png" /></p>
+<p><img alt="Primers workspace showing an amplicon and designed primer pair" src="../screenshots/primers.png" /></p>
 <p>Primers designs candidates for a selected or explicitly entered amplicon. Set
 the target melting temperature, inspect length, Tm, GC content, and sequence,
 then copy the pair as FASTA or save it to the Library. Candidate screening is a

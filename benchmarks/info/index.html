@@ -22,8 +22,8 @@
         
       
       
-      <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <link rel="icon" href="../../logo.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -96,8 +96,7 @@
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href="../.." title="InstaGene" class="md-header__button md-logo" aria-label="InstaGene" data-md-component="logo">
       
-  
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+  <img src="../../logo.png" alt="logo">
 
     </a>
     <label class="md-header__button md-icon" for="__drawer">
@@ -234,8 +233,7 @@
   <label class="md-nav__title" for="__drawer">
     <a href="../.." title="InstaGene" class="md-nav__button md-logo" aria-label="InstaGene" data-md-component="logo">
       
-  
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+  <img src="../../logo.png" alt="logo">
 
     </a>
     InstaGene
@@ -842,10 +840,10 @@ engine operations. Results are useful for comparing commits under similar
 conditions; they are not a promise of fixed performance on every machine.</p>
 <h2 id="running-benchmarks">Running benchmarks<a class="headerlink" href="#running-benchmarks" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># Run engine and desktop-viewport benchmarks with the built-in test sequence</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>./gradlew<span class="w"> </span>:app-cli:bench<span class="w"> </span>:app-gui:desktopBench
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>python<span class="w"> </span>scripts/gradle.py<span class="w"> </span>:app-cli:bench<span class="w"> </span>:app-gui:desktopBench
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="c1"># Run with your own sequence</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>./gradlew<span class="w"> </span>:app-cli:bench<span class="w"> </span>:app-gui:desktopBench<span class="w"> </span>-Pinput<span class="o">=</span>sequence.fa
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>python<span class="w"> </span>scripts/gradle.py<span class="w"> </span>:app-cli:bench<span class="w"> </span>:app-gui:desktopBench<span class="w"> </span>-Pinput<span class="o">=</span>sequence.fa
 </code></pre></div>
 <p>The CLI benchmark command uses the bundled sample sequence unless an input is
 provided. <code>desktopBench</code> measures first and scrolled Swing sequence viewports
@@ -910,7 +908,7 @@ workflow.</p>
 <p>The normal test suite includes focused asynchronous large-FASTA and full-panel
 genome regressions. For an intentional allocation/heap observation run across
 large FASTA, GenBank, and SCF trace batches, use the opt-in profile test:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>./gradlew<span class="w"> </span>:tests:test<span class="w"> </span>--tests<span class="w"> </span><span class="s1">'*MemoryProfileTest'</span><span class="w"> </span><span class="se">\</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>python<span class="w"> </span>scripts/gradle.py<span class="w"> </span>:tests:test<span class="w"> </span>--tests<span class="w"> </span><span class="s1">'*MemoryProfileTest'</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span>-Dinstagene.memoryProfile<span class="o">=</span><span class="nb">true</span><span class="w"> </span>-Dinstagene.heap<span class="o">=</span>2g
 </code></pre></div>
 <p>The profile prints retained-heap snapshots for the current JVM; compare runs on

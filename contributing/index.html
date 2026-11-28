@@ -20,8 +20,8 @@
         
       
       
-      <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <link rel="icon" href="../logo.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -94,8 +94,7 @@
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href=".." title="InstaGene" class="md-header__button md-logo" aria-label="InstaGene" data-md-component="logo">
       
-  
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+  <img src="../logo.png" alt="logo">
 
     </a>
     <label class="md-header__button md-icon" for="__drawer">
@@ -232,8 +231,7 @@
   <label class="md-nav__title" for="__drawer">
     <a href=".." title="InstaGene" class="md-nav__button md-logo" aria-label="InstaGene" data-md-component="logo">
       
-  
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+  <img src="../logo.png" alt="logo">
 
     </a>
     InstaGene
@@ -865,15 +863,15 @@ and honest about what the application supports.</p>
 <ul>
 <li>JDK 21;</li>
 <li>Python 3.12 with <code>python3 -m pip install -r docs/requirements.txt</code>;</li>
-<li>Bash (Git Bash on Windows).</li>
+<li>Git (its standard shell is used only to bootstrap Git hooks).</li>
 </ul>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/novelprotein/instagene.git
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="nb">cd</span><span class="w"> </span>instagene
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>bash<span class="w"> </span>scripts/check-ci.sh
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>python<span class="w"> </span>scripts/check-ci.py
 </code></pre></div>
-<p>On Windows, run the shell scripts in Git Bash.</p>
+<p>Use the same Python commands in PowerShell, Command Prompt, or a POSIX shell.</p>
 <p>Install the repository hooks to enforce checks for Git and IDE commits:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bash<span class="w"> </span>scripts/install-hooks.sh
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>python<span class="w"> </span>scripts/install-hooks.py
 </code></pre></div>
 <p>The pre-commit hook runs a fresh full test suite, the full Gradle build, strict
 documentation validation, host-supported distribution checks, and hook integration
@@ -903,11 +901,11 @@ performance and memory tests keep their normal exclusions.</p>
 </ul>
 <p>The engine must not reference org.instagene.app, and front ends must not
 depend on one another. Check the rule with:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>bash<span class="w"> </span>scripts/compile.sh<span class="w"> </span>all<span class="w"> </span>verifySeparation
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>python<span class="w"> </span>scripts/compile.py<span class="w"> </span>all<span class="w"> </span>verifySeparation
 </code></pre></div>
 <h2 id="tests-and-regression-coverage">Tests and regression coverage<a class="headerlink" href="#tests-and-regression-coverage" title="Permanent link">&para;</a></h2>
 <p>Run the complete gate before opening a pull request:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>bash<span class="w"> </span>scripts/check-ci.sh
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>python<span class="w"> </span>scripts/check-ci.py
 </code></pre></div>
 <p>Every bug fix should include a focused regression test. Headless Swing tests
 construct and exercise GUI panels without requiring a display. Long-running
@@ -919,7 +917,7 @@ perspective while remaining accurate for contributors. Avoid claims such as
 “all formats,” “publication quality,” or “validated experimentally” unless the
 implementation and tests explicitly support them.</p>
 <p>Build the documentation with:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>bash<span class="w"> </span>scripts/check-docs.sh
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>python<span class="w"> </span>scripts/check-docs.py
 </code></pre></div>
 <p>The screenshots in <code>docs/screenshots/</code> are documentation assets. Use
 descriptive alt text and keep image references relative to the page.</p>
@@ -928,14 +926,14 @@ descriptive alt text and keep image references relative to the page.</p>
 avoid moving heavy computation onto Swing’s event dispatch thread.</p>
 <p>Before opening a pull request:</p>
 <ol>
-<li>run <code>bash scripts/check-ci.sh</code> for the complete local gate;</li>
+<li>run <code>python scripts/check-ci.py</code> for the complete local gate;</li>
 <li>run <code>python3 scripts/test-hooks.py</code> when changing hook or gate behavior;</li>
 <li>describe user-visible behavior and limitations in the pull request.</li>
 </ol>
 <h2 id="benchmarks">Benchmarks<a class="headerlink" href="#benchmarks" title="Permanent link">&para;</a></h2>
 <p>Run the CLI benchmark task locally:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>./gradlew<span class="w"> </span>:app-cli:bench
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>./gradlew<span class="w"> </span>:app-cli:bench<span class="w"> </span>-Pinput<span class="o">=</span>sequence.fa
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>python<span class="w"> </span>scripts/gradle.py<span class="w"> </span>:app-cli:bench
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>python<span class="w"> </span>scripts/gradle.py<span class="w"> </span>:app-cli:bench<span class="w"> </span>-Pinput<span class="o">=</span>sequence.fa
 </code></pre></div>
 <p>The CI workflow records benchmark output. Benchmark numbers depend on hardware,
 input size, JVM, and the current commit. Compare trends rather than treating a

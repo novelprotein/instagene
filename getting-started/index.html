@@ -22,8 +22,8 @@
         
       
       
-      <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <link rel="icon" href="../logo.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -96,8 +96,7 @@
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href=".." title="InstaGene" class="md-header__button md-logo" aria-label="InstaGene" data-md-component="logo">
       
-  
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+  <img src="../logo.png" alt="logo">
 
     </a>
     <label class="md-header__button md-icon" for="__drawer">
@@ -234,8 +233,7 @@
   <label class="md-nav__title" for="__drawer">
     <a href=".." title="InstaGene" class="md-nav__button md-logo" aria-label="InstaGene" data-md-component="logo">
       
-  
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+  <img src="../logo.png" alt="logo">
 
     </a>
     InstaGene
@@ -1004,18 +1002,18 @@ if necessary, and run the included application.</p>
 <p>The <code>-Xmx</code> value is the maximum heap available to the application. Increase it
 for very large genomes only when the machine has enough memory.</p>
 <h2 id="build-from-source">Build from source<a class="headerlink" href="#build-from-source" title="Permanent link">&para;</a></h2>
-<p>The repository includes the Gradle wrapper. Java 21 or newer is required for
-the build:</p>
+<p>The repository includes the Gradle wrapper. JDK 21 and Python 3.12 or newer are
+required to build from source:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/novelprotein/instagene.git
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nb">cd</span><span class="w"> </span>instagene
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>./gradlew<span class="w"> </span>build
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>python<span class="w"> </span>scripts/check-build.py
 </code></pre></div>
 <p>Run one front end directly:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>./gradlew<span class="w"> </span>:app-gui:runGui
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>./gradlew<span class="w"> </span>:app-cli:runCli<span class="w"> </span>--args<span class="o">=</span><span class="s2">"help"</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>./gradlew<span class="w"> </span>:app-web:runWeb<span class="w"> </span>--args<span class="o">=</span><span class="s2">"--port 8080"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>python<span class="w"> </span>scripts/run.py<span class="w"> </span>gui
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>python<span class="w"> </span>scripts/run.py<span class="w"> </span>cli<span class="w"> </span>--args<span class="o">=</span><span class="s2">"help"</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>python<span class="w"> </span>scripts/run.py<span class="w"> </span>web<span class="w"> </span>--args<span class="o">=</span><span class="s2">"--port 8080"</span>
 </code></pre></div>
-<p>On Windows, use <code>gradlew.bat</code> in place of <code>./gradlew</code>.</p>
+<p>Use the same Python commands on Windows, macOS, and Linux.</p>
 <h2 id="open-your-first-sequence">Open your first sequence<a class="headerlink" href="#open-your-first-sequence" title="Permanent link">&para;</a></h2>
 <p><img alt="InstaGene welcome screen with file, project, and new-document actions" src="../screenshots/welcome.png" /></p>
 <p>The welcome screen provides the starting actions for the desktop application.
@@ -1122,39 +1120,39 @@ sequence for moving work from another application or ELN.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>./gradlew build</code></td>
+<td><code>python scripts/check-build.py</code></td>
 <td>Build all modules and run checks and tests</td>
 </tr>
 <tr>
-<td><code>./gradlew :app-gui:runGui</code></td>
+<td><code>python scripts/run.py gui</code></td>
 <td>Run the desktop application</td>
 </tr>
 <tr>
-<td><code>./gradlew :app-cli:runCli --args="help"</code></td>
+<td><code>python scripts/run.py cli --args="help"</code></td>
 <td>Show CLI commands</td>
 </tr>
 <tr>
-<td><code>./gradlew :app-web:runWeb --args="--port 8080"</code></td>
+<td><code>python scripts/run.py web --args="--port 8080"</code></td>
 <td>Start the local web front end</td>
 </tr>
 <tr>
-<td><code>./gradlew :app-cli:bench</code></td>
+<td><code>python scripts/gradle.py :app-cli:bench</code></td>
 <td>Run engine benchmarks</td>
 </tr>
 <tr>
-<td><code>./gradlew :app-gui:jpackage -PjpackageType=DEB</code></td>
+<td><code>python scripts/gradle.py :app-gui:jpackage -PjpackageType=DEB</code></td>
 <td>Build a Linux DEB</td>
 </tr>
 <tr>
-<td><code>./gradlew :app-gui:jpackage -PjpackageType=RPM</code></td>
+<td><code>python scripts/gradle.py :app-gui:jpackage -PjpackageType=RPM</code></td>
 <td>Build a Linux RPM</td>
 </tr>
 <tr>
-<td><code>./gradlew :app-gui:jpackage -PjpackageType=MSI</code></td>
+<td><code>python scripts/gradle.py :app-gui:jpackage -PjpackageType=MSI</code></td>
 <td>Build a Windows MSI</td>
 </tr>
 <tr>
-<td><code>./gradlew :app-gui:jpackage -PjpackageType=DMG</code></td>
+<td><code>python scripts/gradle.py :app-gui:jpackage -PjpackageType=DMG</code></td>
 <td>Build a macOS DMG</td>
 </tr>
 </tbody>
