@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 import zipfile
-from automation import ROOT, environment, main, require, run, version
+from automation import ROOT, environment, git, main, require, run, version
 
 
 def one(pattern):
@@ -35,7 +35,23 @@ def native(binary):
     require(binary.is_file(), f"Missing native CLI: {binary}")
     result = run([binary, "--help"], capture=True)
     (Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "instagene-native-help.txt").write_text(result.stdout)
-    require(run([binary, "--version"], capture=True).stdout.strip() == f"InstaGene {version()}", "Unexpected native CLI version")
+    base = version()
+    tags = git("tag", "--points-at", "HEAD", capture=True).stdout.splitlines()
+    expected = f"InstaGene {base}"
+    if base not in tags and f"v{base}" not in tags:
+        head = git("rev-parse", "--short", "HEAD", capture=True).stdout.strip() or "unknown"
+        expected += f"+{head}"
+    actual = run([binary, "--version"], capture=True).stdout.strip()
+    require(actual == expected, f"Unexpected native CLI version: expected {expected!r}, got {actual!r}")
+
+
+def check_deb_desktop_entries(directory, logo):
+    desktops = [path for path in directory.rglob("*.desktop") if path.is_file()]
+    require(desktops, "DEB has no desktop entry")
+    for desktop in desktops:
+        icon = next((line.split("=", 1)[1] for line in desktop.read_text().splitlines() if line.startswith("Icon=")), "")
+        target = directory / icon.lstrip("/")
+        require(icon and target.is_file() and target.read_bytes() == logo, "DEB desktop entry has an incorrect icon")
 
 
 def deb():
@@ -51,12 +67,7 @@ def deb():
         icons = list(directory.rglob("*.png"))
         logo = (ROOT / "app-gui/src/native-package/icons/logo.png").read_bytes()
         require(any(p.read_bytes() == logo for p in icons), "DEB does not contain the canonical logo")
-        desktops = list(directory.rglob("*.desktop"))
-        require(desktops, "DEB has no desktop entry")
-        for desktop in desktops:
-            icon = next((line.split("=", 1)[1] for line in desktop.read_text().splitlines() if line.startswith("Icon=")), "")
-            target = directory / icon.lstrip("/")
-            require(icon and target.is_file() and target.read_bytes() == logo, "DEB desktop entry has an incorrect icon")
+        check_deb_desktop_entries(directory, logo)
 
 
 def dmg():

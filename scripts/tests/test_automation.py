@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 import zipfile
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -90,6 +90,15 @@ class CommandTests(unittest.TestCase):
             module.check_build()
         call.assert_called_once_with("test", "all", "--rerun")
 
+    def test_build_gate_forwards_gradle_arguments_to_both_phases(self):
+        module = load("check-build")
+        with patch.object(module, "script") as script:
+            module.check_build("-Dinstagene.heap=1g")
+        self.assertEqual([
+            call("test", "all", "--rerun", "-Dinstagene.heap=1g"),
+            call("compile", "all", "build", "-Dinstagene.heap=1g"),
+        ], script.call_args_list)
+
 
 class ArtifactTests(unittest.TestCase):
     def test_release_tags_match_project_version(self):
@@ -122,10 +131,37 @@ class ArtifactTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             binary = Path(temp) / "native"
             binary.touch()
-            with patch.object(smoke, "version", return_value="0.0.4"), patch.object(smoke, "run", return_value=subprocess.CompletedProcess([], 0, "InstaGene 0.0.4\n")), patch.dict(os.environ, {"RUNNER_TEMP": temp}):
-                smoke.native(binary)
-            with patch.object(smoke, "run", return_value=subprocess.CompletedProcess([], 0, "wrong")), patch.dict(os.environ, {"RUNNER_TEMP": temp}), self.assertRaises(RuntimeError):
-                smoke.native(binary)
+            for tags, reported in [
+                ("v0.0.4\n", "0.0.4"),
+                ("0.0.4\n", "0.0.4"),
+                ("v0.0.3\n", "0.0.4+abcdef1"),
+            ]:
+                with self.subTest(tags=tags), patch.dict(os.environ, {"RUNNER_TEMP": temp}), \
+                        patch.object(smoke, "version", return_value="0.0.4"), \
+                        patch.object(smoke, "git", side_effect=[
+                            subprocess.CompletedProcess([], 0, tags),
+                            subprocess.CompletedProcess([], 0, "abcdef1\n"),
+                        ]), patch.object(smoke, "run") as run:
+                    run.return_value = subprocess.CompletedProcess([], 0, f"InstaGene {reported}\n")
+                    smoke.native(binary)
+
+            with patch.dict(os.environ, {"RUNNER_TEMP": temp}), patch.object(smoke, "version", return_value="0.0.4"), \
+                    patch.object(smoke, "git", side_effect=[
+                        subprocess.CompletedProcess([], 0, ""),
+                        subprocess.CompletedProcess([], 0, "abcdef1\n"),
+                    ]), patch.object(smoke, "run", return_value=subprocess.CompletedProcess([], 0, "InstaGene 0.0.4\n")):
+                with self.assertRaisesRegex(RuntimeError, r"expected 'InstaGene 0\.0\.4\+abcdef1', got 'InstaGene 0\.0\.4'"):
+                    smoke.native(binary)
+
+    def test_deb_desktop_check_ignores_jdk_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "java.desktop").mkdir()
+            with self.assertRaisesRegex(RuntimeError, "DEB has no desktop entry"):
+                smoke.check_deb_desktop_entries(root, b"logo")
+            (root / "logo.png").write_bytes(b"logo")
+            (root / "InstaGene.desktop").write_text("Icon=/logo.png\n", encoding="utf-8")
+            smoke.check_deb_desktop_entries(root, b"logo")
 
     def test_benchmark_parsing_and_summary_with_and_without_baseline(self):
         previous = Path.cwd()

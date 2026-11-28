@@ -41,7 +41,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Build all modules and run all tests
-        run: python scripts/check-build.py
+        run: python scripts/check-build.py -Dinstagene.heap=1g
 
       - name: Upload test reports
         if: ${{ !cancelled() }}
