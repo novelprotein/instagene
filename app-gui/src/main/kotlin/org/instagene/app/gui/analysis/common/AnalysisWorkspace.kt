@@ -2,12 +2,14 @@ package org.instagene.app.gui.analysis.common
 
 import org.instagene.app.gui.analysis.alignment.AlignmentAnalysisPanel
 import org.instagene.app.gui.analysis.alignment.ChromatogramAnalysisPanel
+import org.instagene.app.gui.analysis.alignment.ContigAnalysisPanel
 import org.instagene.app.gui.analysis.alignment.SangerAlignmentAnalysisPanel
 import org.instagene.app.gui.analysis.calculator.CalculatorAnalysisPanel
 import org.instagene.app.gui.analysis.enzyme.EnzymeAnalysisPanel
 import org.instagene.app.gui.analysis.enzyme.GelAnalysisPanel
 import org.instagene.app.gui.analysis.integration.NcbiAnalysisPanel
 import org.instagene.app.gui.analysis.integration.PlasmidDatabaseAnalysisPanel
+import org.instagene.app.gui.analysis.integration.UniProtAnalysisPanel
 import org.instagene.app.gui.analysis.molecular.AssemblyAnalysisPanel
 import org.instagene.app.gui.analysis.molecular.PcrAnalysisPanel
 import org.instagene.app.gui.analysis.molecular.PrimerThermodynamicsAnalysisPanel
@@ -26,11 +28,7 @@ import java.io.File
 import javax.swing.*
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
-import javax.swing.tree.DefaultMutableTreeNode
-import javax.swing.tree.DefaultTreeCellRenderer
-import javax.swing.tree.DefaultTreeModel
-import javax.swing.tree.TreePath
-import javax.swing.tree.TreeSelectionModel
+import javax.swing.tree.*
 
 internal const val PRIMERS_TOOL = "Primers"
 internal const val DIGEST_TOOL = "Restriction Digest"
@@ -84,9 +82,11 @@ internal class AnalysisWorkspace(
         "Virtual Gel" to { GelAnalysisPanel() },
         "Calculators" to { CalculatorAnalysisPanel() },
         "NCBI / BLAST" to { NcbiAnalysisPanel(onOpenSequence, ncbiClient, ncbiPollIntervalMillis, prefs) },
+        "UniProt" to { UniProtAnalysisPanel(onOpenSequence) },
         "Chromatogram" to { ChromatogramAnalysisPanel() },
         "CRISPR / gRNA" to { CrisprDesignAnalysisPanel() },
         "Sanger Alignment" to { SangerAlignmentAnalysisPanel(prefs) },
+        "Sanger Contigs" to { ContigAnalysisPanel(onOpenSequence) },
         "Primer Thermo" to { PrimerThermodynamicsAnalysisPanel() },
         "Plasmid DB" to { PlasmidDatabaseAnalysisPanel(onOpenSequence) },
         "Site Domestication" to { SiteDomesticationAnalysisPanel() },
@@ -95,11 +95,11 @@ internal class AnalysisWorkspace(
     private val activePanels = mutableMapOf<String, BoundAnalysisPanel>()
 
     private val categories = linkedMapOf(
-        "Find & Compare" to listOf("Search", "Alignment", "Repeats / Dot Plot", "NCBI / BLAST"),
+        "Find & Compare" to listOf("Search", "Alignment", "Repeats / Dot Plot", "NCBI / BLAST", "UniProt"),
         "Inspect Sequence" to listOf("Statistics / Graphs", "Translation / Structure", "CpG Methylation"),
         "Design & Clone" to listOf(DIGEST_TOOL, ENZYME_REPORTS_TOOL, "Assembly", "PCR / Mutagenesis", PRIMERS_TOOL,
             "Primer Thermo", "Site Domestication", "CRISPR / gRNA"),
-        "Verify Results" to listOf("Virtual Gel", "Chromatogram", "Sanger Alignment"),
+        "Verify Results" to listOf("Virtual Gel", "Chromatogram", "Sanger Alignment", "Sanger Contigs"),
         "References & Utilities" to listOf("Plasmid DB", "Calculators"),
     )
 
@@ -222,6 +222,11 @@ internal class AnalysisWorkspace(
         selectTool("Alignment")
         (activePanels["Alignment"] as? AlignmentAnalysisPanel)
             ?.showImportedAlignment(sequences, sourceFile)
+    }
+
+    fun showGel(layout: org.instagene.core.analysis.GelLayoutFile) {
+        selectTool("Virtual Gel")
+        (activePanels["Virtual Gel"] as? GelAnalysisPanel)?.showImportedLayout(layout)
     }
 
     /** Routes already-parsed chromatogram reads to Sanger verification for the currently bound reference. */

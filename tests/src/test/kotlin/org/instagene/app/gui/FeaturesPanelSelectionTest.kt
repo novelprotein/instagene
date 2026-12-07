@@ -54,6 +54,18 @@ class FeaturesPanelSelectionTest {
     }
 
     @Test
+    fun selectFeatureRowsSupportsMultipleReferenceLinkedRows() {
+        SwingUtilities.invokeAndWait {
+            val (_, panel) = panelWithFeatures()
+
+            panel.selectFeatureRows(setOf(0, 2))
+
+            assertEquals(setOf(0, 2), panel.selectedFeatureRows())
+            assertTrue(panel.isDeleteEnabled())
+        }
+    }
+
+    @Test
     fun deleteUsesSelectedRowAndAdvancesToNext() {
         SwingUtilities.invokeAndWait {
             val (doc, panel) = panelWithFeatures()

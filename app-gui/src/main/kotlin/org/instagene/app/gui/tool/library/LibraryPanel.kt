@@ -2,6 +2,8 @@
 
 package org.instagene.app.gui.tool.library
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import org.instagene.app.gui.component.ContextMenus
 import org.instagene.app.gui.component.TableLabels
 import org.instagene.app.gui.component.installRowContextMenu
@@ -12,8 +14,28 @@ import org.instagene.core.sequence.*
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.GridLayout
+import java.io.File
 import javax.swing.*
 import javax.swing.table.AbstractTableModel
+
+@Serializable
+internal data class PortablePrimerCatalog(val schemaVersion: Int = 1, val primers: List<SavedItem>) {
+    fun encode(): String = codec.encodeToString(this)
+
+    companion object {
+        private val codec = Json { prettyPrint = true; encodeDefaults = true }
+
+        @JvmStatic
+        fun decode(text: String): PortablePrimerCatalog =
+            codec.decodeFromString<PortablePrimerCatalog>(text).also { catalog ->
+                require(catalog.schemaVersion == 1) { "Unsupported primer catalog version: ${catalog.schemaVersion}" }
+                require(catalog.primers.all {
+                    it.kind == SavedKind.PRIMER && it.name.isNotBlank() &&
+                            it.bases.isNotBlank() && it.sequenceKind != SeqKind.PROTEIN
+                }) { "Catalog contains an invalid primer." }
+            }
+    }
+}
 
 /**
  * Reusable primers, restriction fragments, and annotated features. Library
@@ -23,6 +45,7 @@ class LibraryPanel(
     private val prefs: Prefs,
     initial: SeqDocument,
     private val sequenceView: SequenceView,
+    private val choosePrimerSite: ((List<PrimerAnnotation>) -> Int?)? = null,
     private val onOpenSeq: (Seq) -> Unit,
 ) : JPanel(BorderLayout(0, 6)) {
 
@@ -35,6 +58,8 @@ class LibraryPanel(
     private val summary = JLabel(" ")
     private val addItemButton = JButton("Add Item…")
     private val insertButton = JButton("Insert at caret")
+    private val annotatePrimerButton = JButton("Annotate primer…")
+    private var primerLookup: SwingWorker<List<PrimerAnnotation>, Unit>? = null
     private val copyButton = JButton("Copy")
     private val openButton = JButton("Open as sequence")
     private val jumpButton = JButton("Jump to source")
@@ -53,6 +78,7 @@ class LibraryPanel(
 
         addItemButton.addActionListener { showAddItemDialog() }
         insertButton.addActionListener { insertSelected(libraryTable.selectedRow) }
+        annotatePrimerButton.addActionListener { annotateSelectedPrimer() }
         copyButton.addActionListener { copySelected(libraryTable.selectedRow) }
         openButton.addActionListener { openSelected(libraryTable.selectedRow) }
         jumpButton.addActionListener { jumpToSource(libraryTable.selectedRow) }
@@ -79,6 +105,9 @@ class LibraryPanel(
     /** Binds this panel to another document. */
     fun bindDocument(newDoc: SeqDocument) {
         if (newDoc === doc) return
+        val pendingLookup = primerLookup
+        primerLookup = null
+        pendingLookup?.cancel(true)
         docListener?.let { doc.removeListener(it) }
         doc = newDoc
         docListener?.let { doc.addListener(it) }
@@ -88,13 +117,231 @@ class LibraryPanel(
 
     private fun buildHeader(): JPanel = JPanel(BorderLayout(8, 0)).apply {
         add(JLabel("Saved primers, fragments, and features"), BorderLayout.WEST)
-        add(addItemButton, BorderLayout.EAST)
+        add(JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply {
+            add(JButton("Primer Catalog…").apply { addActionListener { showPrimerCatalogActions() } })
+            add(addItemButton)
+        }, BorderLayout.EAST)
+    }
+
+    private fun showPrimerCatalogActions() {
+        val actions = arrayOf("Find", "Filter by label", "Edit labels", "Import", "Export")
+        when (JOptionPane.showOptionDialog(
+            this, "Manage reusable primers", "Primer Catalog", JOptionPane.DEFAULT_OPTION,
+            JOptionPane.PLAIN_MESSAGE, null, actions, actions[0],
+        )) {
+            0 -> findCatalogPrimer()
+            1 -> filterCatalogByLabel()
+            2 -> editPrimerLabels()
+            3 -> transferPrimerCatalog(importing = true)
+            4 -> transferPrimerCatalog(importing = false)
+        }
+    }
+
+    private fun findCatalogPrimer() {
+        val query = JOptionPane.showInputDialog(this, "Find a primer by name, sequence, or label:")?.trim() ?: return
+        showCatalogMatches(findCatalogPrimers(query))
+    }
+
+    private fun filterCatalogByLabel() {
+        val primers = prefs.value.library.withIndex().filter { it.value.kind == SavedKind.PRIMER }
+        val labels = primers.flatMap { it.value.labels }.distinct().sorted()
+        if (labels.isEmpty()) {
+            summary.text = "No primer labels. Select a primer and add a label."
+            return
+        }
+        val label = JOptionPane.showInputDialog(
+            this,
+            "Label",
+            "Filter primer catalog",
+            JOptionPane.PLAIN_MESSAGE,
+            null,
+            labels.toTypedArray(),
+            labels.first(),
+        ) ?: return
+        showCatalogMatches(primers.filter { label in it.value.labels })
+    }
+
+    private fun showCatalogMatches(matches: List<IndexedValue<SavedItem>>) {
+        if (matches.isEmpty()) {
+            summary.text = "No matching primers."
+            return
+        }
+        val list = JList(matches.map { (_, item) ->
+            listOf(item.name, item.labels.joinToString(", ")).filter(String::isNotBlank).joinToString(" — ")
+        }.toTypedArray()).apply {
+            selectionMode = ListSelectionModel.SINGLE_SELECTION
+            selectedIndex = 0
+            visibleRowCount = minOf(matches.size, 10)
+        }
+        if (JOptionPane.showConfirmDialog(this, JScrollPane(list), "Primer results", JOptionPane.OK_CANCEL_OPTION)
+            != JOptionPane.OK_OPTION
+        ) return
+        matches.getOrNull(list.selectedIndex)?.let(::revealCatalogPrimer)
+    }
+
+    internal fun findCatalogPrimers(query: String): List<IndexedValue<SavedItem>> =
+        prefs.value.library.withIndex().filter { (_, item) ->
+            item.kind == SavedKind.PRIMER &&
+                    (item.name.contains(query, true) || item.bases.contains(
+                        query,
+                        true
+                    ) || item.labels.any { it.contains(query, true) })
+        }
+
+    internal fun revealCatalogPrimer(match: IndexedValue<SavedItem>) {
+        val row = match.index
+        if (prefs.value.library.getOrNull(row) != match.value) {
+            summary.text = "The primer catalog changed. Search again."
+            return
+        }
+        libraryTable.setRowSelectionInterval(row, row)
+        libraryTable.scrollRectToVisible(libraryTable.getCellRect(row, 0, true))
+    }
+
+    private fun editPrimerLabels() {
+        val row = libraryTable.selectedRow
+        val selected = prefs.value.library.getOrNull(row)?.takeIf { it.kind == SavedKind.PRIMER }
+        if (selected == null) {
+            summary.text = "Select a primer to edit its labels."
+            return
+        }
+        val labels = JOptionPane.showInputDialog(
+            this, "Primer labels (comma separated):", selected.labels.joinToString(", "),
+        ) ?: return
+        val updated = selected.copy(labels = labels.split(',').map(String::trim).filter(String::isNotEmpty).distinct())
+        prefs.update { current ->
+            current.copy(library = current.library.mapIndexed { index, item ->
+                if (index == row && item == selected) updated else item
+            })
+        }
+    }
+
+    private fun transferPrimerCatalog(importing: Boolean) {
+        val jsonFilter = javax.swing.filechooser.FileNameExtensionFilter("InstaGene primer catalog", "json")
+        val csvFilter = javax.swing.filechooser.FileNameExtensionFilter("Primer CSV", "csv")
+        val tsvFilter = javax.swing.filechooser.FileNameExtensionFilter("Primer TSV", "tsv")
+        val chooser = JFileChooser().apply {
+            addChoosableFileFilter(csvFilter)
+            addChoosableFileFilter(tsvFilter)
+            if (importing) addChoosableFileFilter(
+                javax.swing.filechooser.FileNameExtensionFilter(
+                    "SnapGene DNA",
+                    "dna"
+                )
+            )
+            fileFilter = jsonFilter
+            if (!importing) selectedFile = File("primers.instagene.json")
+        }
+        val result = if (importing) chooser.showOpenDialog(this) else chooser.showSaveDialog(this)
+        if (result != JFileChooser.APPROVE_OPTION) return
+        val selected = chooser.selectedFile
+        val file = if (!importing && selected.extension.isEmpty()) {
+            val extension = when (chooser.fileFilter) {
+                csvFilter -> ".csv"
+                tsvFilter -> ".tsv"
+                else -> ".instagene.json"
+            }
+            File(selected.parentFile, selected.name + extension)
+        } else selected
+        if (!importing && file.exists() && JOptionPane.showConfirmDialog(
+                this, "Replace ${file.name}?", "Export primer catalog", JOptionPane.YES_NO_OPTION,
+            ) != JOptionPane.YES_OPTION
+        ) return
+        runCatching {
+            val delimiter = when (file.extension.lowercase()) {
+                "csv" -> ','
+                "tsv" -> '\t'
+                else -> null
+            }
+            if (importing) {
+                val imported = when {
+                    file.extension.equals("dna", true) -> {
+                        val source = org.instagene.core.io.SnapGeneImport.read(file)
+                        val rows = source.sequence.primers.mapIndexed { index, primer ->
+                            PrimerCatalogCsv.ImportRow(
+                                index + 1, SavedItem(
+                                    SavedKind.PRIMER, primer.name, primer.fullSequence,
+                                    description = primer.description,
+                                    context = SavedContext(
+                                        sourceName = source.sequence.name,
+                                        start = primer.bindingStart,
+                                        end = primer.bindingEnd,
+                                    ),
+                                )
+                            )
+                        }
+                        reviewPrimerRows(rows, source.warnings) ?: return
+                    }
+
+                    delimiter != null -> reviewPrimerRows(PrimerCatalogCsv.preview(file.readText(), delimiter))
+                        ?: return
+
+                    else -> PortablePrimerCatalog.decode(file.readText()).primers
+                }
+                prefs.update { it.copy(library = it.library + imported.distinct().filterNot(it.library::contains)) }
+                summary.text = "Read ${imported.size} primer(s) from ${file.name}."
+            } else {
+                val primers = prefs.value.library.filter { it.kind == SavedKind.PRIMER }
+                val text = if (delimiter != null) PrimerCatalogCsv.write(primers, delimiter)
+                else PortablePrimerCatalog(primers = primers).encode()
+                file.writeText(text)
+                summary.text = "Exported primer catalog to ${file.name}."
+            }
+        }.onFailure { error ->
+            JOptionPane.showMessageDialog(this, error.message, "Primer catalog", JOptionPane.ERROR_MESSAGE)
+        }
+    }
+
+    private fun reviewPrimerRows(
+        rows: List<PrimerCatalogCsv.ImportRow>,
+        warnings: List<String> = emptyList()
+    ): List<SavedItem>? {
+        fun key(item: SavedItem) = Triple(item.name.lowercase(), item.bases.uppercase(), item.sequenceKind)
+        val seen = prefs.value.library.filter { it.kind == SavedKind.PRIMER }.mapTo(mutableSetOf(), ::key)
+        val statuses = rows.map { row ->
+            val item = row.item
+            when {
+                item == null -> row.error.orEmpty()
+                !seen.add(key(item)) -> "Duplicate name and sequence"
+                else -> ""
+            }
+        }
+        val tableModel = object : javax.swing.table.DefaultTableModel(arrayOf("Import", "Row", "Primer", "Status"), 0) {
+            override fun getColumnClass(columnIndex: Int): Class<*> =
+                if (columnIndex == 0) java.lang.Boolean::class.java else super.getColumnClass(columnIndex)
+
+            override fun isCellEditable(row: Int, column: Int): Boolean = column == 0 && statuses[row].isEmpty()
+        }
+        rows.forEachIndexed { index, row ->
+            tableModel.addRow(
+                arrayOf<Any>(
+                    statuses[index].isEmpty(), row.number, row.item?.name.orEmpty(),
+                    statuses[index].ifEmpty { "Ready" })
+            )
+        }
+        val preview = JPanel(BorderLayout(0, 6)).apply {
+            add(JScrollPane(JTable(tableModel)).apply { preferredSize = java.awt.Dimension(630, 280) })
+            if (warnings.isNotEmpty() || rows.isEmpty()) {
+                val messages =
+                    warnings + if (rows.isEmpty()) listOf("No supported primer annotations were found.") else emptyList()
+                add(JScrollPane(JTextArea(messages.joinToString("\n"), minOf(4, messages.size), 50).apply {
+                    isEditable = false
+                    lineWrap = true
+                    wrapStyleWord = true
+                }), BorderLayout.SOUTH)
+            }
+        }
+        if (JOptionPane.showConfirmDialog(this, preview, "Review primer import", JOptionPane.OK_CANCEL_OPTION)
+            != JOptionPane.OK_OPTION
+        ) return null
+        return rows.mapIndexedNotNull { index, row -> row.item?.takeIf { tableModel.getValueAt(index, 0) == true } }
     }
 
     private fun buildActions(): JPanel = JPanel().apply {
         layout = BoxLayout(this, BoxLayout.Y_AXIS)
         add(JPanel(FlowLayout(FlowLayout.LEFT, 6, 2)).apply {
             add(insertButton)
+            add(annotatePrimerButton)
             add(copyButton)
             add(openButton)
         })
@@ -116,6 +363,8 @@ class LibraryPanel(
         val item = prefs.value.library.getOrNull(libraryTable.selectedRow)
         val hasRow = item != null
         insertButton.isEnabled = hasRow && doc.seq.kind != SeqKind.PROTEIN && !doc.sequenceEditingLocked
+        annotatePrimerButton.isEnabled = item?.kind == SavedKind.PRIMER && doc.seq.kind != SeqKind.PROTEIN &&
+                doc.seq.length > 0 && primerLookup == null
         copyButton.isEnabled = hasRow
         openButton.isEnabled = hasRow
         jumpButton.isEnabled = item?.context?.sourceName?.isNotBlank() == true
@@ -127,6 +376,72 @@ class LibraryPanel(
             "${libraryModel.rowCount} saved item(s)."
         }
         onStateChanged?.invoke()
+    }
+
+    private fun annotateSelectedPrimer() {
+        val primer =
+            prefs.value.library.getOrNull(libraryTable.selectedRow)?.takeIf { it.kind == SavedKind.PRIMER } ?: return
+        val target = doc
+        val sequence = target.seq
+        val bases = normalizeNucleotides(primer.bases, sequence.kind)
+        if (bases.isEmpty() || sequence.kind == SeqKind.PROTEIN) return
+        val limit = 1_000
+        val worker = object : SwingWorker<List<PrimerAnnotation>, Unit>() {
+            override fun doInBackground(): List<PrimerAnnotation> = buildList {
+                val reverse = Alphabet.reverseComplement(bases, sequence.kind)
+                val patterns = listOf(Strand.FORWARD to bases, Strand.REVERSE to reverse).distinctBy { it.second }
+                for ((strand, pattern) in patterns) {
+                    var at = sequence.bases.indexOf(pattern, ignoreCase = true)
+                    while (at >= 0 && !isCancelled) {
+                        add(
+                            PrimerAnnotation(
+                                primer.name,
+                                bases,
+                                at,
+                                at + bases.length,
+                                strand,
+                                description = primer.description
+                            )
+                        )
+                        if (size > limit) return@buildList
+                        at = sequence.bases.indexOf(pattern, startIndex = at + 1, ignoreCase = true)
+                    }
+                }
+            }.sortedBy { it.bindingStart }
+
+            override fun done() {
+                if (primerLookup !== this) return
+                primerLookup = null
+                updateActionState()
+                if (isCancelled || doc !== target || target.seq !== sequence) return
+                runCatching { get() }.onSuccess { matches ->
+                    if (matches.isEmpty()) {
+                        summary.text = "No exact match for this primer in the active sequence."
+                        return@onSuccess
+                    }
+                    val chosen = if (matches.size == 1) matches.single() else {
+                        chooseAnnotation(matches.take(limit), matches.size > limit) ?: return@onSuccess
+                    }
+                    if (doc === target && target.seq === sequence && chosen !in sequence.primers) {
+                        target.mutate("annotate catalog primer") { it.withPrimer(chosen) }
+                    }
+                }.onFailure { summary.text = it.cause?.message ?: "Unable to locate this primer." }
+            }
+        }
+        primerLookup = worker
+        updateActionState()
+        worker.execute()
+    }
+
+    private fun chooseAnnotation(sites: List<PrimerAnnotation>, truncated: Boolean): PrimerAnnotation? {
+        choosePrimerSite?.let { choose -> return choose(sites)?.let(sites::getOrNull) }
+        val options = sites.map { "${it.bindingStart + 1}..${it.bindingEnd} (${it.strand.symbol})" }
+        val caption = if (truncated) "Choose from the first 1,000 matching sites." else "Choose a matching site."
+        val selected = JOptionPane.showInputDialog(
+            this, caption, "Annotate primer", JOptionPane.QUESTION_MESSAGE, null,
+            options.toTypedArray(), options.first(),
+        ) as? String ?: return null
+        return sites.getOrNull(options.indexOf(selected))
     }
 
     /** Exposed for tests and menus: whether "Insert at caret" can act on the selected row. */

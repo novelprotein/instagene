@@ -12,10 +12,7 @@ import java.nio.file.Files
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import javax.swing.JPanel
-import javax.swing.JPopupMenu
-import javax.swing.JTree
-import javax.swing.SwingUtilities
+import javax.swing.*
 import javax.swing.tree.*
 
 /**
@@ -36,6 +33,10 @@ class ProjectTreePanel(
     private var project: SeqProject? = null
     private val root = DefaultMutableTreeNode("No project open")
     private val model = DefaultTreeModel(root)
+    private var refreshWorker: SwingWorker<DefaultMutableTreeNode, Unit>? = null
+    private var pendingReveal: File? = null
+    private var openAfterReveal = false
+    private val treeReadyActions = mutableListOf<() -> Unit>()
     private val fileWatcher = ProjectFileWatcher {
         refresh()
         onExternalProjectChange()
@@ -64,9 +65,23 @@ class ProjectTreePanel(
 
     /** Attaches the tree to [p] (or detaches it when null) and rebuilds it. */
     fun setProject(p: SeqProject?) {
+        val changed = project !== p
         stopWatching()
         project = p
+        if (changed) {
+            pendingReveal = null
+            openAfterReveal = false
+            treeReadyActions.clear()
+            root.removeAllChildren()
+            root.userObject = p?.root?.name ?: "No project open"
+            model.reload()
+        }
         refresh()
+    }
+
+    /** Runs an action after the current tree scan has populated the model. */
+    fun whenTreeReady(action: () -> Unit) {
+        if (refreshWorker == null) action() else treeReadyActions += action
     }
 
     /** Starts watching the project root for file-system changes. */
@@ -78,6 +93,8 @@ class ProjectTreePanel(
     /** Stops watching for file-system changes. */
     fun stopWatching() {
         fileWatcher.stop()
+        refreshWorker?.cancel(true)
+        refreshWorker = null
     }
 
     /**
@@ -86,16 +103,39 @@ class ProjectTreePanel(
      * collapse the tree back to its root.
      */
     fun refresh() {
-        val p = project
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater(::refresh)
+            return
+        }
+        val p = project ?: return
+        refreshWorker?.cancel(true)
+        val worker = object : SwingWorker<DefaultMutableTreeNode, Unit>() {
+            override fun doInBackground(): DefaultMutableTreeNode =
+                DefaultMutableTreeNode(p.root.name).also { addChildren(it, p.root) }
+
+            override fun done() {
+                if (refreshWorker !== this) return
+                refreshWorker = null
+                if (!isCancelled && project === p) {
+                    runCatching { get() }.onSuccess {
+                        applyTree(it)
+                        val actions = treeReadyActions.toList()
+                        treeReadyActions.clear()
+                        actions.forEach { action -> action() }
+                    }
+                }
+            }
+        }
+        refreshWorker = worker
+        worker.execute()
+    }
+
+    private fun applyTree(snapshot: DefaultMutableTreeNode) {
         val expanded = expandedFiles()
         val selected = selectedProjectFile()
         root.removeAllChildren()
-        if (p == null) {
-            root.userObject = "No project open"
-        } else {
-            root.userObject = p.root.name
-            addChildren(root, p.root)
-        }
+        root.userObject = snapshot.userObject
+        snapshot.children().toList().forEach { root.add(it as DefaultMutableTreeNode) }
         model.reload()
         if (root.childCount > 0) {
             tree.expandPath(treePath(root))
@@ -108,6 +148,14 @@ class ProjectTreePanel(
                     tree.selectionPath = treePath(node)
                 }
             }
+        }
+        val fileToReveal = pendingReveal
+        val open = openAfterReveal
+        pendingReveal = null
+        openAfterReveal = false
+        if (fileToReveal != null && nodeFor(fileToReveal) != null) {
+            reveal(fileToReveal)
+            if (open) openSelected()
         }
     }
 
@@ -140,7 +188,16 @@ class ProjectTreePanel(
 
     /** Selects the node of [file], expanding the path as needed. */
     fun reveal(file: File) {
-        val node = nodeFor(file) ?: return
+        val node = nodeFor(file)
+        if (node == null) {
+            if (refreshWorker != null) {
+                pendingReveal = file
+                openAfterReveal = false
+            }
+            return
+        }
+        pendingReveal = null
+        openAfterReveal = false
         val path = treePath(node)
         tree.expandPath(path)
         tree.selectionModel.selectionPath = path
@@ -148,6 +205,10 @@ class ProjectTreePanel(
 
     /** Opens the file of the currently selected tree node (what a double-click does). */
     fun openSelected() {
+        if (pendingReveal != null) {
+            openAfterReveal = true
+            return
+        }
         val node = tree.selectionPath?.lastPathComponent as? DefaultMutableTreeNode ?: return
         val file = node.userObject as? File ?: return
         if (file.isDirectory) {
@@ -189,10 +250,12 @@ class ProjectTreePanel(
     }
 
     private fun addChildren(parent: DefaultMutableTreeNode, dir: File) {
+        if (Thread.currentThread().isInterrupted) return
         val entries = (dir.listFiles() ?: emptyArray())
             .filterNot { it.name == SeqProject.MANIFEST_DIR }
             .sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() })
         for (file in entries) {
+            if (Thread.currentThread().isInterrupted) return
             val node = DefaultMutableTreeNode(file)
             parent.add(node)
             // Do not follow directory links: they can escape the project or

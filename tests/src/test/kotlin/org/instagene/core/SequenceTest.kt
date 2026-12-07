@@ -9,6 +9,22 @@ import kotlin.test.assertTrue
 class SequenceTest {
 
     @Test
+    fun segmentedFeaturesKeepTheirSpansThroughConcatenationAndRotation() {
+        val feature = Feature(
+            "joined", start = 0, end = 8,
+            segments = listOf(FeatureSegment(6, 8), FeatureSegment(0, 2))
+        )
+        val sequence = Seq(bases = "ACGTACGT", features = listOf(feature))
+        val joined = Seq(bases = "AAAA") + sequence
+        assertEquals(listOf(10 to 12, 4 to 6), joined.features.single().segments.map { it.start to it.end })
+        val rotated = sequence.withTopology(Topology.CIRCULAR).rotateOrigin(7)
+        assertEquals(listOf(7 to 8, 0 to 1, 1 to 3), rotated.features.single().segments.map { it.start to it.end })
+        val reversed = sequence.reverseComplement()
+        assertEquals(listOf(6 to 8, 0 to 2), reversed.features.single().segments.map { it.start to it.end })
+        assertEquals(feature, reversed.reverseComplement().features.single())
+    }
+
+    @Test
     fun featureRejectsInvalidRanges() {
         assertFailsWith<IllegalArgumentException> { Feature("bad", start = -1, end = 2) }
         assertFailsWith<IllegalArgumentException> { Feature("bad", start = 5, end = 3) }

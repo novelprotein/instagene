@@ -445,18 +445,12 @@ class GuiSmokeTest {
     }
 
     @Test
-    fun circularCheckboxReflectsTopologyAndIsUndoable() {
+    fun mapDoesNotEditTopology() {
         onEdt {
             val doc = SeqDocument(Seq(bases = "NNNGAATTCNNN"))
             val map = PlasmidMapPanel(doc)
-            // Never defaulted on for a linear sample.
-            assertFalse(map.circularCheckbox.isSelected)
-            map.circularCheckbox.doClick()
-            assertTrue(doc.seq.isCircular)
-            assertTrue(map.circularCheckbox.isSelected)
-            doc.undo()
             assertFalse(doc.seq.isCircular)
-            assertFalse(map.circularCheckbox.isSelected)
+            assertTrue(descendants(map, AbstractButton::class.java).none { it.text == "Circular" })
         }
     }
 
@@ -635,7 +629,6 @@ class GuiSmokeTest {
                 )
             )
             val map = PlasmidMapPanel(circular)
-            assertTrue(map.circularCheckbox.isSelected)
             paintComponent(map, 500, 500)
 
             val protein = SeqDocument(
@@ -646,7 +639,6 @@ class GuiSmokeTest {
                 )
             )
             val proteinMap = PlasmidMapPanel(protein)
-            assertFalse(proteinMap.circularCheckbox.isEnabled)
             paintComponent(proteinMap, 500, 300)
         }
     }
@@ -689,7 +681,19 @@ class GuiSmokeTest {
         onEdt {
             val doc = SeqDocument(Seq(bases = "ACGT"))
             var selected: String? = null
-            val menu = ViewMenu(doc, SequenceView(doc), onSelectToolTab = { selected = it }).create()
+            var split = false
+            val menu = ViewMenu(
+                doc,
+                SequenceView(doc),
+                onSelectToolTab = { selected = it },
+                isSplitViewActive = { split },
+                onToggleSplitView = { split = !split },
+            ).create()
+            val splitItem = menuItem(menu, "Split View") as JCheckBoxMenuItem
+            assertFalse(splitItem.isSelected)
+            splitItem.doClick()
+            assertTrue(split)
+            assertTrue(splitItem.isSelected)
             val panels = submenu(menu, "Panels")
             listOf(
                 "Info", "Map", "Sequence", "Features", "Primers", "Library",
@@ -925,6 +929,35 @@ class GuiSmokeTest {
             val view = descendants(sequenceTab, JScrollPane::class.java)
                 .single { it.viewport.view === content.sequenceView }.viewport.view
             assertSame(content.sequenceView, view)
+
+            content.toggleSplitView()
+            val splitWorkspace = content.editorHost
+            assertSame(content.plasmidMapPanel, descendants(splitWorkspace, content.plasmidMapPanel.javaClass).single())
+            assertSame(content.sequenceView, descendants(splitWorkspace, content.sequenceView.javaClass).single())
+            assertEquals(
+                titles,
+                (0 until content.toolTabs.tabCount).map { content.toolTabs.getTitleAt(it) },
+                "Split View must keep the normal tool tabs visible",
+            )
+            val arrangement = descendants(splitWorkspace, JComboBox::class.java)
+                .single { it.itemCount == 2 && it.getItemAt(0) == "Side by side" }
+            assertEquals(
+                1,
+                descendants(splitWorkspace, JToggleButton::class.java)
+                    .count { it.text == "Split View" },
+                "Split View must have exactly one inline toggle",
+            )
+            val split = descendants(splitWorkspace, JSplitPane::class.java).first()
+            assertEquals(JSplitPane.HORIZONTAL_SPLIT, split.orientation)
+            arrangement.selectedIndex = 0
+            arrangement.selectedIndex = 1
+            assertEquals(1, arrangement.selectedIndex)
+
+            content.toolTabs.selectedIndex = content.toolTabs.indexOfTab("Features")
+            assertEquals("Features", content.toolTabs.getTitleAt(content.toolTabs.selectedIndex))
+
+            content.toolTabs.selectedIndex = sequenceIndex
+            assertSame(content.sequenceView, descendants(sequenceTab, content.sequenceView.javaClass).single())
         }
     }
 

@@ -9,6 +9,23 @@ import kotlin.test.assertTrue
 class SeqOpsTest {
 
     @Test
+    fun circularOrfRequiresAStopWithinOneTurn() {
+        val overlong = Seq(bases = "ATGAAATA", topology = Topology.CIRCULAR)
+        assertTrue(SeqOps.findOrfs(overlong, minAminoAcids = 1, bothStrands = false).none { it.start == 0 })
+        val wrapping = Seq(bases = "TAACCCATG", topology = Topology.CIRCULAR)
+        val hit = SeqOps.findOrfs(wrapping, minAminoAcids = 1, bothStrands = false).single { it.start == 6 }
+        assertEquals(12, hit.end)
+        assertEquals("M", hit.protein)
+    }
+
+    @Test
+    fun rawTranslationValidatesFrameAndIgnoresPartialCodons() {
+        assertEquals("M", SeqOps.translateBases("ATGAA", frame = 0))
+        assertFailsWith<IllegalArgumentException> { SeqOps.translateBases("ATG", frame = -1) }
+        assertFailsWith<IllegalArgumentException> { SeqOps.translateBases("ATG", frame = 3) }
+    }
+
+    @Test
     fun transcribeAndBackTranscribe() {
         val dna = Seq(bases = "AaTtGgCc", kind = SeqKind.DNA)
         val rna = SeqOps.transcribe(dna)

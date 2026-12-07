@@ -2,7 +2,7 @@ package org.instagene.app.gui.menu
 
 import org.instagene.app.gui.analysis.common.DIGEST_TOOL
 import org.instagene.app.gui.analysis.common.PRIMERS_TOOL
-
+import org.instagene.app.gui.component.printVectorView
 import org.instagene.app.gui.document.SeqDocument
 import org.instagene.app.gui.tool.sequence.SequenceView
 import org.instagene.core.sequence.SeqKind
@@ -15,11 +15,17 @@ class ViewMenu(
     private val isFileBrowserVisible: () -> Boolean = { true },
     private val onFileBrowserVisible: (Boolean) -> Unit = {},
     private val onSelectToolTab: ((String) -> Unit)? = null,
+    private val isSplitViewActive: () -> Boolean = { false },
+    private val onToggleSplitView: () -> Unit = {},
 ) {
 
     private val complementItem = JCheckBoxMenuItem("Show Complement Strand", true)
     private val translationItem = JCheckBoxMenuItem("Show Translation", false)
     private val historyColorsItem = JCheckBoxMenuItem("Show Recent Change Color", false)
+    private val splitViewItem = JCheckBoxMenuItem("Split View").apply {
+        toolTipText = "Show the map and sequence editor together."
+        addActionListener { onToggleSplitView() }
+    }
 
     init {
         doc.addListener { _, reason ->
@@ -58,7 +64,15 @@ class ViewMenu(
             add(createZoomOutItem())
             add(createResetZoomItem())
             addSeparator()
+            syncSplitView()
+            add(splitViewItem)
             add(createPanelsMenu())
+            add(JMenuItem("Print Sequence View…").apply {
+                addActionListener {
+                    onSelectToolTab?.invoke("Sequence")
+                    SwingUtilities.invokeLater { printVectorView(sequenceView, doc.seq.name.ifBlank { "Sequence" }) }
+                }
+            })
             addSeparator()
             syncFileBrowser()
             add(fileBrowserItem)
@@ -80,6 +94,11 @@ class ViewMenu(
     /** Reflects the project browser's current state in [fileBrowserItem]. */
     fun syncFileBrowser() {
         fileBrowserItem.isSelected = isFileBrowserVisible()
+    }
+
+    /** Reflects the workspace card currently shown by the editor. */
+    fun syncSplitView() {
+        splitViewItem.isSelected = isSplitViewActive()
     }
 
     /** Navigation to each of the main tool tabs below the sequence editor. */

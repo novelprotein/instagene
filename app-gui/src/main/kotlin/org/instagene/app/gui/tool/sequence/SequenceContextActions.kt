@@ -9,7 +9,7 @@ import javax.swing.JPopupMenu
 
 internal enum class SequenceContextAction {
     ANNOTATE, EXTRACT, EDIT_FEATURE, REVEAL_FEATURE, OPEN_FEATURES, VALIDATE_FRAME,
-    SEARCH, TRANSLATE, BLAST, PRIMER_TARGET,
+    SEARCH, TRANSLATE, BLAST, PRIMER_TARGET, CITE_SELECTION, CITE_SELECTION_NEW,
 }
 
 internal class SequenceContextTarget(val document: SeqDocument, val feature: Feature?) {
@@ -50,6 +50,20 @@ internal fun JPopupMenu.addSequenceContextActions(
     } else {
         add(item(SequenceContextAction.ANNOTATE, "Add Feature from Selection…", "Annotate the selected sequence."))
         add(item(SequenceContextAction.EXTRACT, "Open Selection as New Sequence", "Open a copy of the selected sequence in a new tab."))
+        add(
+            item(
+                SequenceContextAction.CITE_SELECTION,
+                "Cite with Existing Reference…",
+                "Attach an existing reference to the selected base range."
+            )
+        )
+        add(
+            item(
+                SequenceContextAction.CITE_SELECTION_NEW,
+                "Add Reference and Cite…",
+                "Create a reference for the selected base range."
+            )
+        )
     }
     if (!target.hasRange) return
 

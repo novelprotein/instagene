@@ -1,17 +1,15 @@
 package org.instagene.app.gui.tool.info
 
 import org.instagene.app.gui.component.ContextMenus
+import org.instagene.app.gui.component.ResponsiveToolbar
 import org.instagene.app.gui.document.SeqDocument
 import org.instagene.core.integration.NcbiClient
 import org.instagene.core.integration.NcbiPublication
+import org.instagene.core.sequence.CitedRange
 import org.instagene.core.sequence.ReferenceCitations
 import org.instagene.core.sequence.Seq
 import org.instagene.core.sequence.SequenceReference
-import java.awt.BorderLayout
-import java.awt.Component
-import java.awt.Dimension
-import java.awt.GridLayout
-import java.awt.Point
+import java.awt.*
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.net.URI
@@ -26,6 +24,11 @@ internal class ReferencesPanel(
     private val status: (String) -> Unit,
     private val prompt: (Component, ReferenceCitations.Entry?) -> SequenceReference?,
 ) : JPanel(BorderLayout(0, 6)) {
+    /** Called when the user asks to synchronize a reference with the Features view. */
+    var onSelectCitedFeatures: (Set<Int>) -> Unit = {}
+
+    /** Called when the user asks to reveal the first linked feature in Sequence. */
+    var onRevealCitedFeature: (Int, Int) -> Unit = { _, _ -> }
     private var doc: SeqDocument? = null
     private var sequence: Seq? = null
     private var lookupRunning = false
@@ -56,15 +59,15 @@ internal class ReferencesPanel(
     private val resolve = JButton("Resolve NCBI")
     private val open = JButton("Open link")
     private val openPubMed = JButton("Open PubMed")
+    private val selectCited = JButton("Select in Features")
+    private val revealCited = JButton("Reveal in Sequence")
 
     init {
         border = BorderFactory.createTitledBorder("References")
-        add(JPanel(BorderLayout(0, 3)).apply {
-            add(this@ReferencesPanel.add, BorderLayout.NORTH)
-            add(JPanel(GridLayout(1, 2, 4, 0)).apply {
-                add(edit)
-                add(remove)
-            }, BorderLayout.CENTER)
+        add(ResponsiveToolbar().apply {
+            add(this@ReferencesPanel.add)
+            add(edit)
+            add(remove)
         }, BorderLayout.NORTH)
         add(JPanel(BorderLayout(0, 6)).apply {
             add(JScrollPane(list).apply {
@@ -74,7 +77,9 @@ internal class ReferencesPanel(
             }, BorderLayout.NORTH)
             add(detailsScroll, BorderLayout.CENTER)
         }, BorderLayout.CENTER)
-        add(JPanel(GridLayout(0, 2, 4, 3)).apply {
+        add(ResponsiveToolbar().apply {
+            add(selectCited)
+            add(revealCited)
             add(open)
             add(openPubMed)
             add(resolve)
@@ -83,6 +88,8 @@ internal class ReferencesPanel(
         edit.addActionListener { editReference() }
         remove.addActionListener { removeReference() }
         resolve.addActionListener { resolveReference() }
+        selectCited.addActionListener { selectCitedFeatures() }
+        revealCited.addActionListener { revealCitedFeature() }
         open.addActionListener { list.selectedValue?.let(::explicitLink)?.let(openExternal) }
         openPubMed.addActionListener { list.selectedValue?.let(::pubMedLink)?.let(openExternal) }
         list.addListSelectionListener { if (!it.valueIsAdjusting) updateDetails() }
@@ -144,6 +151,43 @@ internal class ReferencesPanel(
         }
     }
 
+    fun citeSelectedRange(target: SeqDocument, start: Int, end: Int, create: Boolean) {
+        if (target !== document() || start < 0 || end <= start || end > target.seq.length) return
+        val snapshot = target.seq
+        val range = CitedRange(start, end)
+        if (create) {
+            val reference = prompt(this, null) ?: return
+            if (!isCurrent(target, snapshot)) return
+            target.mutate("add reference and cite selection") {
+                val added = ReferenceCitations.add(it, reference)
+                val number = ReferenceCitations.entries(added).lastOrNull()?.number
+                if (number == null) added else ReferenceCitations.addCitedRanges(added, number, listOf(range))
+            }
+            return
+        }
+        val choices = ReferenceCitations.entries(snapshot).filterNot { it.ambiguous }
+        if (choices.isEmpty()) {
+            status("Add a reference before citing a selection")
+            return
+        }
+        val selection = JList(choices.toTypedArray()).apply {
+            selectionMode = ListSelectionModel.SINGLE_SELECTION
+            cellRenderer = renderer()
+            selectedIndex = 0
+        }
+        val content = JScrollPane(selection).apply { preferredSize = Dimension(400, 210) }
+        if (JOptionPane.showConfirmDialog(
+                this, content, "Cite selection with reference",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE
+            ) != JOptionPane.OK_OPTION
+        ) return
+        val entry = selection.selectedValue ?: return
+        if (!isCurrent(target, snapshot)) return
+        target.mutate("cite selection") {
+            ReferenceCitations.addCitedRanges(it, entry.number, listOf(range))
+        }
+    }
+
     private fun addReference(target: SeqDocument, rows: Set<Int>) {
         val snapshot = target.seq
         val reference = prompt(this, null) ?: return
@@ -192,6 +236,30 @@ internal class ReferencesPanel(
         if (rows != selected) target.mutate("edit feature citations") {
             ReferenceCitations.setCitedFeatures(it, entry.number, rows)
         }
+    }
+
+    private fun linkedFeatureRows(entry: ReferenceCitations.Entry): Set<Int> =
+        sequence?.let { ReferenceCitations.relatedFeatures(it, entry) }.orEmpty()
+
+    private fun selectCitedFeatures() {
+        val entry = list.selectedValue ?: return
+        val rows = linkedFeatureRows(entry)
+        if (rows.isEmpty()) {
+            status("No feature is linked to this reference")
+            return
+        }
+        onSelectCitedFeatures(rows)
+    }
+
+    private fun revealCitedFeature() {
+        val entry = list.selectedValue ?: return
+        val row = linkedFeatureRows(entry).minOrNull()
+        if (row == null) {
+            status("No feature is linked to this reference")
+            return
+        }
+        val feature = sequence?.features?.getOrNull(row) ?: return
+        onRevealCitedFeature(feature.start, feature.end)
     }
 
     private fun removeReference() {
@@ -261,7 +329,7 @@ internal class ReferencesPanel(
             explicit?.let { appendLine(it.toString()) }
             pubMed?.let { appendLine(it.toString()) }
             val seq = sequence ?: return@buildString
-            val cited = ReferenceCitations.citedFeatures(seq, entry)
+            val cited = ReferenceCitations.relatedFeatures(seq, entry)
             if (entry.ambiguous) appendLine("Multiple imported references share this citation number.")
             if (cited.isNotEmpty()) {
                 appendLine()
@@ -275,6 +343,9 @@ internal class ReferencesPanel(
         detailsScroll.viewport.viewPosition = Point()
         edit.isEnabled = entry != null
         remove.isEnabled = entry?.ambiguous == false
+        val linked = entry?.let(::linkedFeatureRows).orEmpty()
+        selectCited.isEnabled = entry != null && !entry.ambiguous && linked.isNotEmpty()
+        revealCited.isEnabled = selectCited.isEnabled
         open.isVisible = explicit != null
         openPubMed.isVisible = pubMed != null
         resolve.isEnabled = entry != null && !lookupRunning && client != null && pubMed != null
@@ -296,6 +367,16 @@ internal class ReferencesPanel(
             add(ContextMenus.item("Edit reference…", "Edit the citation fields.") { editReference() })
             add(ContextMenus.item("Manage cited features…", "Choose the features citing this reference.",
                 !entry.ambiguous && document().seq.features.isNotEmpty()) { manageCitedFeatures() })
+            add(
+                ContextMenus.item(
+                    "Select in Features", "Select all features linked to this reference.",
+                    !entry.ambiguous && linkedFeatureRows(entry).isNotEmpty()
+                ) { selectCitedFeatures() })
+            add(
+                ContextMenus.item(
+                    "Reveal in Sequence", "Reveal the first feature linked to this reference.",
+                    !entry.ambiguous && linkedFeatureRows(entry).isNotEmpty()
+                ) { revealCitedFeature() })
             for ((label, link) in listOf("link" to explicitLink(entry), "PubMed link" to pubMedLink(entry))) {
                 if (link == null) continue
                 add(ContextMenus.item("Open $label", "Open the reference in your browser.") { openExternal(link) })
@@ -340,7 +421,7 @@ internal class ReferencesPanel(
                 add(JLabel(title(entry)).apply {
                     putClientProperty("html.disable", true)
                     foreground = ink
-                    font = font.deriveFont(java.awt.Font.BOLD)
+                    font = font.deriveFont(Font.BOLD)
                 })
                 entry.reference.authors.ifBlank { entry.reference.journal }.takeIf(String::isNotBlank)?.let { authors ->
                     add(JLabel(authors).apply {

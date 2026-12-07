@@ -115,6 +115,15 @@ object Embl {
                     currentReference?.let { references += it }
                     currentReference = SequenceReference(reference = line.drop(5).trim())
                 }
+                line.startsWith("RP   ") -> currentReference =
+                    (currentReference ?: SequenceReference()).let { reference ->
+                        reference.copy(
+                            citedRanges = ReferenceCitations.normalize(
+                                reference.citedRanges +
+                                        ReferenceCitations.parseEmblRanges(line.drop(5))
+                            )
+                        )
+                    }
                 line.startsWith("RA   ") -> currentReference = (currentReference ?: SequenceReference()).copy(
                     authors = line.drop(5).trim().trimEnd(';'),
                 )
@@ -157,7 +166,11 @@ object Embl {
         val recordMetadata = SequenceRecordMetadata(
             headerFields = headerFields,
             comments = comments,
-            references = references,
+            references = references.map { reference ->
+                reference.copy(citedRanges = reference.citedRanges.ifEmpty {
+                    ReferenceCitations.parseGenBankRanges(reference.reference)
+                }.filter { it.end <= bases.length })
+            },
             freeformReferences = headerFields.filter { it.key == "IG_FREE_REF" }.map { it.value },
             author = metadata["IG_AUTHOR"],
             nucleicAcidCategory = metadata["IG_NACAT"],
@@ -249,6 +262,7 @@ object Embl {
         seq.recordMetadata.references.forEach { reference ->
             val header = ReferenceCitations.importedNumber(reference)?.let { "[$it]" } ?: reference.reference
             append("RN   $header\n")
+            reference.citedRanges.forEach { append("RP   ${it.start + 1}-${it.end}\n") }
             if (reference.authors.isNotBlank()) append("RA   ${reference.authors};\n")
             if (reference.title.isNotBlank()) append("RT   \"${reference.title.replace('\n', ' ')}\";\n")
             if (reference.journal.isNotBlank()) append("RL   ${reference.journal}\n")

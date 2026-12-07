@@ -65,6 +65,7 @@ object SeqOps {
         table: CodonTable = CodonTable.STANDARD,
         stopAtFirstStop: Boolean = false,
     ): String {
+        require(frame in 0..2) { "Frame must be 0, 1 or 2 (got $frame)" }
         val sb = StringBuilder()
         var i = frame
         while (i + 3 <= bases.length) {
@@ -250,7 +251,8 @@ object SeqOps {
                 if (table.isStart(codon)) {
                     var j = i
                     var protein: String? = null
-                    while (j + 3 <= search.length) {
+                    val endLimit = if (seq.isCircular) minOf(i + len, search.length) else search.length
+                    while (j + 3 <= endLimit) {
                         val c = search.substring(j, j + 3).uppercase()
                         if (table.isStop(c)) {
                             protein = translateBases(search.substring(i, j), 0, table)
@@ -283,9 +285,7 @@ object SeqOps {
         // Reverse-strand hits are reported against forward coordinates.
         val forwardStart = if (strand == Strand.FORWARD) start else len - end
         val normStart = if (circular) Math.floorMod(forwardStart, len) else forwardStart.coerceAtLeast(0)
-        // A circular ORF can never span more than the whole molecule; the doubled
-        // search string otherwise lets a stop past the origin inflate the end past `len`.
-        val length = if (circular) (end - start).coerceAtMost(len) else end - start
+        val length = end - start
         return Orf(normStart, normStart + length, strand, frame, protein)
     }
 

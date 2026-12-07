@@ -26,11 +26,7 @@ import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertSame
-import kotlin.test.assertTrue
+import kotlin.test.*
 
 /**
  * Section selection on the plasmid map: dragging across the map selects the
@@ -85,6 +81,29 @@ class PlasmidMapPanelTest {
     private fun click(canvas: JPanel, p: Pair<Int, Int>) {
         press(canvas, p)
         release(canvas, p)
+    }
+
+    @Test
+    fun mapRotationMovesTheDrawingWithoutChangingSelectedCoordinates() {
+        SwingUtilities.invokeAndWait {
+            val content = InstaGeneContent(null)
+            val document = content.openSequence(circular)
+            paintableMap(content)
+            val before = point(content, 0)
+            val rotation =
+                content.plasmidMapPanel.zoomControlsForTest().components.filterIsInstance<javax.swing.JSpinner>()
+                    .single()
+            rotation.value = 90
+            val canvas = paintableMap(content)
+            assertTrue(point(content, 0).first > before.first)
+            click(canvas, point(content, 100))
+            assertEquals(100, document.selectionStart)
+            assertEquals(circular, document.seq)
+            content.openSequence(circular.copy(name = "second"))
+            assertEquals(0, rotation.value)
+            content.plasmidMapPanel.bindDocument(document)
+            assertEquals(90, rotation.value)
+        }
     }
 
     private fun renderMap(seq: Seq, width: Int, height: Int): BufferedImage {
@@ -406,7 +425,7 @@ class PlasmidMapPanelTest {
     }
 
     @Test
-    fun clickingFeatureLabelKeepsItsBoxAndTextColorsAfterRepaint() {
+    fun clickingFeatureLabelHighlightsOnlyTheSelectedFeature() {
         SwingUtilities.invokeAndWait {
             val content = InstaGeneContent()
             val clicked = Feature("clicked-color-feature", start = 0, end = 80)
@@ -423,10 +442,6 @@ class PlasmidMapPanelTest {
                 ?: error("expected an initial label for ${clicked.name}")
             val unaffectedBounds = map.featureLabelBoundsForTest(unaffected.name)
                 ?: error("expected an initial label for ${unaffected.name}")
-            val clickedPixels = labelPixels(before, clickedBounds, inset = 4)
-            val unaffectedPixels = labelPixels(before, unaffectedBounds)
-            assertTrue(clickedPixels.contains(opaqueRgb(Palette.MAP_LABEL_BACKGROUND)), "expected the label background color")
-            assertTrue(containsColorNear(clickedPixels, Palette.TEXT), "expected the label text color")
 
             val hit = map.featureLabelHitCenterForTest(clicked.name)
                 ?: error("expected a clickable label for ${clicked.name}")
@@ -439,16 +454,7 @@ class PlasmidMapPanelTest {
                 ?: error("expected the unaffected label after the first click")
             assertEquals(clickedBounds, afterClickedBounds)
             assertEquals(unaffectedBounds, afterUnaffectedBounds)
-            assertEquals(
-                clickedPixels,
-                labelPixels(after, afterClickedBounds, inset = 4),
-                "clicked label text and background colors changed after the first click",
-            )
-            assertEquals(
-                unaffectedPixels,
-                labelPixels(after, afterUnaffectedBounds),
-                "unaffected label colors changed after the first click",
-            )
+            assertEquals(Palette.ACCENT, map.featureLabelStripeColorsForTest().getValue(clicked.name))
             assertEquals(clicked.start, content.doc.selectionStart)
             assertEquals(clicked.end, content.doc.selectionEnd)
 
@@ -458,8 +464,10 @@ class PlasmidMapPanelTest {
                 ?: error("expected the clicked label after the second click")
             val secondUnaffectedBounds = map.featureLabelBoundsForTest(unaffected.name)
                 ?: error("expected the unaffected label after the second click")
-            assertEquals(clickedPixels, labelPixels(afterSecondClick, secondClickedBounds, inset = 4))
-            assertEquals(unaffectedPixels, labelPixels(afterSecondClick, secondUnaffectedBounds))
+            assertEquals(Palette.ACCENT, map.featureLabelStripeColorsForTest().getValue(clicked.name))
+            content.doc.moveCaret(0)
+            paintCanvas(canvas)
+            assertEquals(Palette.featureColor(0), map.featureLabelStripeColorsForTest().getValue(clicked.name))
         }
     }
 
@@ -803,6 +811,19 @@ class PlasmidMapPanelTest {
             assertEquals(50, map.zoomPercent)
             map.setZoomPercent(100)
             assertEquals(100, map.zoomPercent)
+        }
+    }
+
+    @Test
+    fun mapControlsWrapWithoutAddingAHorizontalScrollStrip() {
+        SwingUtilities.invokeAndWait {
+            val map = PlasmidMapPanel(SeqDocument(circular))
+            map.setSize(320, 260)
+            map.doLayout()
+
+            assertFalse(map.getComponent(0) is javax.swing.JScrollPane)
+            assertTrue(map.getComponent(0).bounds.width <= map.width - map.insets.left - map.insets.right)
+            assertTrue(map.viewportExtentForTest().height > 0, "wrapped controls must leave room for the map")
         }
     }
 

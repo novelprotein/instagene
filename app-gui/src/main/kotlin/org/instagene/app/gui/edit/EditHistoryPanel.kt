@@ -4,13 +4,17 @@ import org.instagene.app.gui.component.ContextMenus
 import org.instagene.app.gui.component.installRowContextMenu
 import org.instagene.core.project.EditEntry
 import org.instagene.core.project.EditKind
+import org.instagene.core.project.HistoryCheckpoint
+import org.instagene.core.project.HistoryHandoff
 import java.awt.*
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import javax.swing.*
 import javax.swing.table.AbstractTableModel
 import javax.swing.table.TableRowSorter
+import javax.swing.tree.DefaultMutableTreeNode
 
 /**
  * The Edit History tool tab: a read-only log of every change recorded for the
@@ -18,7 +22,10 @@ import javax.swing.table.TableRowSorter
  * tool tabs but bound to the project's [EditRecorder] rather than to the active
  * document, so it always shows the whole project.
  */
-class EditHistoryPanel(private val recorder: EditRecorder) : JPanel(BorderLayout()) {
+class EditHistoryPanel(
+    private val recorder: EditRecorder,
+    private val onOpenCheckpoint: (EditEntry) -> Unit = {},
+) : JPanel(BorderLayout()) {
 
     private companion object {
         val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
@@ -105,6 +112,25 @@ class EditHistoryPanel(private val recorder: EditRecorder) : JPanel(BorderLayout
         val topBar = JPanel(BorderLayout(4, 0)).apply {
             add(JLabel("Filter:"), BorderLayout.WEST)
             add(filterField, BorderLayout.CENTER)
+            add(JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply {
+                add(JButton("Checkpoints").apply {
+                    addActionListener { showCheckpoints(HistoryHandoff.fromEntries(recorder.entries)) }
+                })
+                add(JButton("Export history…").apply { addActionListener { transferHistory(exporting = true) } })
+                add(JButton("Open history…").apply { addActionListener { transferHistory(exporting = false) } })
+                add(JButton("Print history…").apply {
+                    addActionListener {
+                        runCatching { table.print() }.onFailure {
+                            JOptionPane.showMessageDialog(
+                                this@EditHistoryPanel,
+                                it.message,
+                                "Print history",
+                                JOptionPane.ERROR_MESSAGE
+                            )
+                        }
+                    }
+                })
+            }, BorderLayout.EAST)
             border = BorderFactory.createEmptyBorder(4, 4, 0, 4)
         }
         add(topBar, BorderLayout.NORTH)
@@ -123,8 +149,96 @@ class EditHistoryPanel(private val recorder: EditRecorder) : JPanel(BorderLayout
         if (text.isEmpty()) {
             sorter.rowFilter = null
         } else {
-            sorter.rowFilter = RowFilter.regexFilter("(?i)$text")
+            sorter.rowFilter = RowFilter.regexFilter("(?i)${Regex.escape(text)}")
         }
+    }
+
+    private class CheckpointNode(val checkpoint: HistoryCheckpoint) : DefaultMutableTreeNode(
+        checkpoint.entry.label.ifBlank { "Checkpoint ${checkpoint.id + 1}" },
+    )
+
+    private fun showCheckpoints(handoff: HistoryHandoff) {
+        if (handoff.checkpoints.isEmpty() && handoff.currentSequence == null) {
+            JOptionPane.showMessageDialog(this, "No restorable checkpoints are available.")
+            return
+        }
+        val root = DefaultMutableTreeNode("History checkpoints")
+        val documents = mutableMapOf<String, DefaultMutableTreeNode>()
+        val nodes = mutableMapOf<Int, CheckpointNode>()
+        for (checkpoint in handoff.checkpoints) {
+            val document = checkpoint.entry.doc.orEmpty().ifBlank { "Untitled document" }
+            val group = documents.getOrPut(document) { DefaultMutableTreeNode(document).also(root::add) }
+            val node = CheckpointNode(checkpoint)
+            (nodes[checkpoint.parentId] ?: group).add(node)
+            nodes[checkpoint.id] = node
+        }
+        val tree = JTree(root).apply {
+            isRootVisible = false
+            showsRootHandles = true
+            putClientProperty("JTree.lineStyle", "Angled")
+            for (row in 0 until rowCount) expandRow(row)
+        }
+        val details = JTextArea(4, 32).apply {
+            isEditable = false
+            lineWrap = true
+            wrapStyleWord = true
+            text = "Select a checkpoint to inspect it."
+        }
+        val reopen = JButton("Open as new document").apply { isEnabled = false }
+        tree.addTreeSelectionListener {
+            val selected = (tree.lastSelectedPathComponent as? CheckpointNode)?.checkpoint
+            reopen.isEnabled = selected != null
+            details.text = selected?.let { checkpoint ->
+                val parent = checkpoint.parentId?.let(nodes::get)
+                listOfNotNull(
+                    checkpoint.entry.label, checkpoint.entry.detail,
+                    parent?.let { "Parent · $it" },
+                    checkpoint.entry.snapshotSeq?.let { "${it.name} · ${it.length} residues" },
+                ).filter(String::isNotBlank).joinToString("\n")
+            } ?: "Select a checkpoint to inspect it."
+        }
+        val close = JButton("Close")
+        val dialog =
+            JDialog(SwingUtilities.getWindowAncestor(this), "History checkpoints", Dialog.ModalityType.MODELESS)
+        dialog.defaultCloseOperation = WindowConstants.DISPOSE_ON_CLOSE
+        reopen.addActionListener {
+            (tree.lastSelectedPathComponent as? CheckpointNode)?.let { onOpenCheckpoint(it.checkpoint.entry) }
+        }
+        close.addActionListener { dialog.dispose() }
+        dialog.add(JSplitPane(JSplitPane.HORIZONTAL_SPLIT, JScrollPane(tree), JScrollPane(details)).apply {
+            preferredSize = Dimension(680, 340)
+            resizeWeight = 0.55
+        })
+        dialog.add(JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
+            handoff.currentSequence?.let { sequence ->
+                add(JButton("Open shared sequence").apply {
+                    addActionListener {
+                        onOpenCheckpoint(EditEntry(0, EditKind.OPEN, label = sequence.name, snapshotSeq = sequence))
+                    }
+                })
+            }
+            add(reopen)
+            add(close)
+        }, BorderLayout.SOUTH)
+        dialog.pack()
+        dialog.setLocationRelativeTo(this)
+        dialog.isVisible = true
+    }
+
+    private fun transferHistory(exporting: Boolean) {
+        val chooser = JFileChooser()
+        if (exporting) chooser.selectedFile = File("history.instagene.json")
+        val choice = if (exporting) chooser.showSaveDialog(this) else chooser.showOpenDialog(this)
+        if (choice != JFileChooser.APPROVE_OPTION) return
+        val file = chooser.selectedFile
+        if (exporting && file.exists() &&
+            JOptionPane.showConfirmDialog(this, "Replace ${file.name}?", "Export history", JOptionPane.YES_NO_OPTION)
+            != JOptionPane.YES_OPTION
+        ) return
+        runCatching {
+            if (exporting) file.writeText(HistoryHandoff.fromEntries(recorder.entries).encode())
+            else showCheckpoints(HistoryHandoff.read(file))
+        }.onFailure { JOptionPane.showMessageDialog(this, it.message, "History handoff", JOptionPane.ERROR_MESSAGE) }
     }
 
     /** Refreshes the table from the recorder's entries, newest first. */

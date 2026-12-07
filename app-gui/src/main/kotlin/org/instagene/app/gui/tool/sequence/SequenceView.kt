@@ -87,9 +87,20 @@ class SequenceView(initial: SeqDocument) : JComponent(), Scrollable, ThemeRefres
     private fun moveVertically(rows: Int, extend: Boolean) {
         val layout = layoutModel
         val row = caretRow()
-        val column = doc.caret - row.index * layout.columns
+        // Use the visual caret column rather than reconstructing it from the
+        // raw offset. At a wrapped-row boundary the same offset has two valid
+        // visual positions; losing that affinity makes Down/Up skip a base.
+        val column = (caretPosition().offset - row.index * layout.columns).coerceIn(0, layout.columns)
         val target = (row.index + rows).coerceIn(0, layout.rows.lastIndex)
-        moveCaret(minOf(doc.seq.length, target * layout.columns + column), extend, column == layout.columns)
+        val targetStart = target * layout.columns
+        val targetLength = minOf(layout.columns, doc.seq.length - targetStart).coerceAtLeast(0)
+        val targetColumn = column.coerceAtMost(targetLength)
+        val targetOffset = (targetStart + targetColumn).coerceIn(0, doc.seq.length)
+        moveCaret(
+            targetOffset,
+            extend,
+            column == layout.columns && targetOffset > 0 && targetOffset % layout.columns == 0
+        )
     }
     var selectedFeature: Feature? = null
         private set

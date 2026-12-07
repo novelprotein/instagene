@@ -287,6 +287,17 @@ class FileMenu(
     fun saveToFile(file: File) {
         if (!prepareSequenceSave()) return
         val seqDoc = doc as? SeqDocument
+        if (seqDoc?.protectsSaveDestination(file) == true) {
+            if (!java.awt.GraphicsEnvironment.isHeadless()) {
+                JOptionPane.showMessageDialog(
+                    frame,
+                    "Choose a different filename to preserve the imported source.",
+                    "Save As",
+                    JOptionPane.WARNING_MESSAGE,
+                )
+            }
+            return
+        }
         val snapshot = seqDoc?.seq
         val format = SeqIO.formatOf(file)
         if (snapshot != null) sequenceSaveInProgress = true
@@ -352,8 +363,11 @@ class FileMenu(
     /** True when a simple export would drop the record metadata carried by this document. */
     private fun wouldLoseRecordData(file: File): Boolean {
         val seqDoc = doc as? SeqDocument ?: return false
+        val format = SeqIO.formatOf(file)
+        if (seqDoc.seq.recordMetadata.references.any { it.citedRanges.isNotEmpty() } &&
+            format !in setOf(SeqFormat.GENBANK, SeqFormat.EMBL)) return true
         return SeqIO.preferredSaveFormat(seqDoc.seq) == SeqFormat.GENBANK &&
-            SeqIO.formatOf(file) in setOf(SeqFormat.FASTA, SeqFormat.GFF3)
+                format in setOf(SeqFormat.FASTA, SeqFormat.GFF3)
     }
 
     /** Asks how to proceed when a save target cannot store record metadata. */

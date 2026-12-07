@@ -18,6 +18,97 @@ import kotlin.test.*
 class LibraryPanelTest {
 
     @Test
+    fun catalogPrimerAnnotationChecksSitesChoiceUndoAndDocumentSwitch() {
+        val noMatch = SeqDocument(Seq(bases = "TTTTTT"))
+        val single = SeqDocument(Seq(bases = "AACGAAA"))
+        val multiple = SeqDocument(Seq(bases = "AACGAACGAA"))
+        var selectedSite: Int? = null
+        val offers = mutableListOf<List<Int>>()
+        val panel = onEdt {
+            LibraryPanel(Prefs(), noMatch, SequenceView(noMatch), choosePrimerSite = { sites ->
+                offers += sites.map { it.bindingStart }
+                selectedSite
+            }) {}.apply {
+                addItem(SavedItem(SavedKind.PRIMER, "saved", "ACG"))
+                libraryTable.setRowSelectionInterval(0, 0)
+            }
+        }
+
+        fun awaitLookup() {
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10)
+            while (System.nanoTime() < deadline) {
+                if (onEdt { panel.button("Annotate primer…").isEnabled }) return
+                Thread.sleep(10)
+            }
+            fail("Primer lookup did not finish")
+        }
+
+        fun annotate(document: SeqDocument) {
+            onEdt { panel.bindDocument(document); panel.button("Annotate primer…").doClick() }
+            awaitLookup()
+        }
+        annotate(noMatch)
+        assertTrue(noMatch.seq.primers.isEmpty())
+        val original = single.seq
+        annotate(single)
+        assertEquals(1, single.seq.primers.single().bindingStart)
+        assertEquals(original.bases, single.seq.bases)
+        assertTrue(onEdt { single.undo() })
+        assertEquals(original, single.seq)
+        annotate(multiple)
+        assertEquals(listOf(listOf(1, 5)), offers)
+        assertTrue(multiple.seq.primers.isEmpty())
+        onEdt { selectedSite = 1 }
+        annotate(multiple)
+        assertEquals(5, multiple.seq.primers.single().bindingStart)
+        assertTrue(onEdt { multiple.undo() })
+        onEdt {
+            panel.button("Annotate primer…").doClick()
+            panel.bindDocument(noMatch)
+        }
+        awaitLookup()
+        assertTrue(multiple.seq.primers.isEmpty())
+        assertTrue(noMatch.seq.primers.isEmpty())
+    }
+
+    @Test
+    fun primerTsvPreviewKeepsValidRowsAlongsideInvalidRows() {
+        val parser = Class.forName("org.instagene.app.gui.tool.library.PrimerCatalogCsv")
+        val instance = parser.getField("INSTANCE").get(null)
+        val rows = parser.getMethod("preview", String::class.java, Char::class.javaPrimitiveType)
+            .invoke(
+                instance,
+                "name\tsequence\tdescription\nOne\tACGT\t\"Two\tcolumns\"\nTwo\tINVALID\tnotes",
+                '\t'
+            ) as List<*>
+        val valid = assertNotNull(rows[0])
+        val invalid = assertNotNull(rows[1])
+        val getItem = valid.javaClass.getMethod("getItem")
+        assertEquals("Two\tcolumns", (getItem.invoke(valid) as SavedItem).description)
+        assertNull(getItem.invoke(invalid))
+        assertTrue((valid.javaClass.getMethod("getError").invoke(invalid) as String).contains("row 3"))
+    }
+
+    @Test
+    fun primerCatalogCsvPreservesQuotedFieldsLabelsAndSourceContext() {
+        val primer = SavedItem(
+            SavedKind.PRIMER, "Forward, \"A\"", "ACGT",
+            context = SavedContext("source", 2, 6, 57.5, listOf("EcoRI")),
+            description = "first line\nsecond line",
+            labels = listOf("project A", "validation"),
+        )
+        val csv = Class.forName("org.instagene.app.gui.tool.library.PrimerCatalogCsv")
+        val codec = csv.getField("INSTANCE").get(null)
+        val exported = csv.getMethod("write", List::class.java).invoke(codec, listOf(primer)) as String
+        assertEquals(listOf(primer), csv.getMethod("read", String::class.java).invoke(codec, exported))
+        val catalog = Class.forName("org.instagene.app.gui.tool.library.PortablePrimerCatalog")
+        val original =
+            catalog.getConstructor(Int::class.javaPrimitiveType, List::class.java).newInstance(1, listOf(primer))
+        val encoded = catalog.getMethod("encode").invoke(original) as String
+        assertEquals(original, catalog.getMethod("decode", String::class.java).invoke(null, encoded))
+    }
+
+    @Test
     fun addItemAffordanceCreatesAllKindsAndRejectsInvalidInputWithoutMutation() = onEdt {
         val prefs = Prefs()
         val doc = SeqDocument(Seq(bases = "ACGT"))

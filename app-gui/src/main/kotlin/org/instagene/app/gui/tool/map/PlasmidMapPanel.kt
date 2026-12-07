@@ -3,18 +3,22 @@
 package org.instagene.app.gui.tool.map
 
 import org.instagene.app.gui.component.ContextMenus
+import org.instagene.app.gui.component.ResponsiveToolbar
 import org.instagene.app.gui.document.SeqDocument
 import org.instagene.app.gui.theme.Palette
 import org.instagene.app.gui.theme.ThemeRefreshable
 import org.instagene.app.gui.tool.feature.FeatureLabelChoice
 import org.instagene.app.gui.tool.feature.FeatureLabelMode
 import org.instagene.app.gui.tool.feature.FeatureLabelOptions
-import org.instagene.app.gui.tool.sequence.packLanes
 import org.instagene.app.gui.tool.sequence.SequenceContextAction
 import org.instagene.app.gui.tool.sequence.SequenceContextTarget
 import org.instagene.app.gui.tool.sequence.addSequenceContextActions
+import org.instagene.app.gui.tool.sequence.packLanes
 import org.instagene.core.enzyme.CutSite
-import org.instagene.core.sequence.*
+import org.instagene.core.sequence.Feature
+import org.instagene.core.sequence.Seq
+import org.instagene.core.sequence.SeqOps
+import org.instagene.core.sequence.Strand
 import java.awt.*
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -58,8 +62,8 @@ data class MapExportOptions(
 /**
  * The plasmid map: a circular (or linear) diagram of features and restriction
  * sites. Clicking a feature selects it in the editor; dragging selects the
- * section between the press and release points. The header's "Circular" toggle
- * always reflects the sequence's actual topology.
+ * section between the press and release points. The map follows the sequence's
+ * topology and does not edit it.
  */
 class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeRefreshable {
 
@@ -71,10 +75,6 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
     var onSelect: ((Int, Int) -> Unit)? = null
     internal var onContextAction: ((SequenceContextTarget, SequenceContextAction) -> Unit)? = null
 
-    /** Exposed for tests: reflects the sequence's actual topology. */
-    val circularCheckbox: JCheckBox = JCheckBox("Circular").apply {
-        toolTipText = "Toggle between circular (plasmid) and linear topology"
-    }
     val showFeatureLabels: JCheckBox = JCheckBox("Feature labels", true)
     val showRestrictionSites: JCheckBox = JCheckBox("Restriction sites", true)
     val showFeatureKey: JCheckBox = JCheckBox("Feature key", true)
@@ -198,6 +198,12 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
     private var baseCircularCanvasHeight = 380
     private val mapCanvas = MapCanvas()
     private var renderingExport = false
+    private val rotations = java.util.WeakHashMap<SeqDocument, Int>()
+    private val rotationControl = JSpinner(SpinnerNumberModel(0, 0, 359, 15)).apply {
+        toolTipText = "Rotate the circular map without moving its sequence origin"
+    }
+    private val rotationRadians: Double
+        get() = if (renderingExport) 0.0 else Math.toRadians((rotations[doc] ?: 0).toDouble())
     private val mapScrollPane = JScrollPane(mapCanvas).apply {
         border = BorderFactory.createEmptyBorder()
         horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
@@ -222,14 +228,21 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
     private var fitScale = 1.0
     private val useScrollableCircularFit: Boolean
         get() = doc.seq.isCircular && doc.seq.length >= 2_000
-    private val renderScale: Double get() = if (renderingExport) 1.0 else zoomFactor * fitScale
+    private val renderScale: Double
+        get() = if (renderingExport) 1.0 else if (zoomFactor > 1.0) {
+            // Never let a crowded, vertically scrollable fit shrink a zoomed
+            // map below its logical 100% size.
+            (zoomFactor * fitScale).coerceAtLeast(1.0)
+        } else {
+            zoomFactor * fitScale
+        }
     private val zoomValues = intArrayOf(50, 75, 100, 125, 150, 200, 300, 400, 600)
     private val zoomLabel = JLabel("100%").apply {
         horizontalAlignment = SwingConstants.CENTER
         preferredSize = Dimension(48, preferredSize.height)
         toolTipText = "Map zoom relative to the fitted view (100% fits the full map)"
     }
-    private val zoomControlsPanel = JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply {
+    private val zoomControlsPanel = ResponsiveToolbar(FlowLayout.LEFT, 4, 0).apply {
         isOpaque = false
     }
 
@@ -244,38 +257,26 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         mapCanvas.onSelect = { start, end -> onSelect?.invoke(start, end) }
         mapScrollPane.viewport.addChangeListener { mapCanvas.viewportChanged() }
 
-        circularCheckbox.addActionListener {
-            val target = if (circularCheckbox.isSelected) Topology.CIRCULAR else Topology.LINEAR
-            doc.mutate(if (target == Topology.CIRCULAR) "make circular" else "make linear") {
-                it.withTopology(target)
-            }
-        }
         val initialListener = SeqDocument.Listener { _, reason ->
             if (reason == SeqDocument.Reason.SEQUENCE) mapCanvas.clearLabelVisuals()
             if (reason == SeqDocument.Reason.SEQUENCE || reason == SeqDocument.Reason.ENZYMES) mapCanvas.invalidateStaticMapCache()
             mapCanvas.repaint()
             if (reason == SeqDocument.Reason.SEQUENCE) {
-                syncTopologyControl()
                 refreshFeatureLabelChoices()
             }
         }
         docListener = initialListener
         doc.addListener(initialListener)
-        syncTopologyControl()
+        syncMapControls()
 
-        val featureControls = JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply {
-            isOpaque = false
-            add(circularCheckbox)
-            add(JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
-                isOpaque = false
-                add(showFeatureLabels)
-                add(featureLabelMode)
-                add(showRestrictionSites)
-                add(showFeatureKey)
-                add(showMetadata)
-                add(JLabel("Font"))
-                add(mapFontSize)
-            })
+        zoomControlsPanel.add(JLabel("Rotation °").apply { labelFor = rotationControl })
+        zoomControlsPanel.add(rotationControl)
+        rotationControl.addChangeListener {
+            rotations[doc] = (rotationControl.value as Number).toInt()
+            mapCanvas.clearLabelVisuals()
+            mapCanvas.invalidateStaticMapCache()
+            layoutMapViewport()
+            mapCanvas.repaint()
         }
         zoomControlsPanel.add(JLabel("Zoom"))
         zoomControlsPanel.add(JButton("−").apply {
@@ -291,23 +292,44 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             toolTipText = "Fit the full map in the viewport (100%)"
             addActionListener { setZoomPercent(100) }
         })
-        val exportControls = JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply {
+        val displaySettings = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            border = BorderFactory.createEmptyBorder(6, 6, 6, 6)
             isOpaque = false
+            add(JPanel(FlowLayout(FlowLayout.LEFT, 4, 2)).apply {
+                isOpaque = false
+                add(showFeatureLabels)
+                add(featureLabelMode)
+            })
+            add(JPanel(FlowLayout(FlowLayout.LEFT, 4, 2)).apply {
+                isOpaque = false
+                add(showRestrictionSites)
+                add(showFeatureKey)
+            })
+            add(JPanel(FlowLayout(FlowLayout.LEFT, 4, 2)).apply {
+                isOpaque = false
+                add(showMetadata)
+                add(JLabel("Font"))
+                add(mapFontSize)
+            })
+        }
+        val displayPopup = JPopupMenu().apply {
+            border = BorderFactory.createLineBorder(Palette.MAP_LABEL_BORDER)
+            add(displaySettings)
+        }
+        val displayButton = JButton("Display...").apply {
+            toolTipText = "Choose labels, restriction sites, metadata, and map font size"
+            addActionListener { displayPopup.show(this, 0, height) }
+        }
+        val controls = ResponsiveToolbar().apply {
+            border = BorderFactory.createEmptyBorder(0, 0, 4, 0)
+            add(displayButton)
+            add(groupSeparator())
+            add(controlLabel("Navigation"))
+            add(zoomControlsPanel)
             add(JButton("Export...").apply { addActionListener { showExportDialog() } })
         }
-        val controlRow = JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply {
-            isOpaque = false
-            add(featureControls)
-            add(zoomControlsPanel)
-            add(exportControls)
-        }
-        add(JScrollPane(controlRow).apply {
-            border = BorderFactory.createEmptyBorder()
-            isOpaque = false
-            viewport.isOpaque = false
-            horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
-            verticalScrollBarPolicy = JScrollPane.VERTICAL_SCROLLBAR_NEVER
-        }, BorderLayout.NORTH)
+        add(controls, BorderLayout.NORTH)
         showFeatureLabels.addActionListener {
             mapCanvas.clearLabelVisuals()
             if (doc.seq.isCircular) mapCanvas.invalidateStaticMapCache()
@@ -327,9 +349,6 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
 
     override fun doLayout() {
         super.doLayout()
-        zoomControlsPanel.parent?.let { parent ->
-            zoomControlsPanel.setBounds(0, 0, parent.width, zoomControlsPanel.preferredSize.height)
-        }
         layoutMapViewport()
     }
 
@@ -409,8 +428,13 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                 // scrollable canvas or cause its vertical scrollbar to appear.
                 val frameViewport = circularFrameViewportSize()
                 baseCanvasWidth = maxOf(380, frameViewport.width)
-                baseCircularCanvasHeight = maxOf(380, frameViewport.height)
-                baseCanvasHeight = maxOf(baseCircularCanvasHeight, mapCanvas.requiredCircularCanvasHeight())
+                // This is only the readable ring frame. The actual interactive
+                // canvas is measured around the ring and its rendered labels.
+                // A panel can receive its first layout pass before the scroll
+                // pane has a real extent; use a bootstrap frame only for that
+                // pass, then replace it with the measured viewport height.
+                baseCircularCanvasHeight = frameViewport.height.takeIf { it > 1 } ?: 380
+                baseCanvasHeight = mapCanvas.requiredCircularCanvasHeight()
             } else {
                 baseCanvasWidth = maxOf(380, extent.width)
                 baseCanvasHeight = maxOf(380, extent.height)
@@ -510,9 +534,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         runCatching { Color.decode(it) }.getOrNull()
     } ?: Palette.featureColor(index)
 
-    /**
-     * Binds this panel to another document and keeps the topology control in sync.
-     */
+    /** Binds this panel to another document while keeping map-only controls in sync. */
     fun bindDocument(newDoc: SeqDocument) {
         if (newDoc !== doc) {
             docListener?.let { doc.removeListener(it) }
@@ -527,14 +549,13 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                 }
                 mapCanvas.repaint()
                 if (reason == SeqDocument.Reason.SEQUENCE) {
-                    syncTopologyControl()
                     refreshFeatureLabelChoices()
                 }
             }
             docListener = listener
             doc.addListener(listener)
         }
-        syncTopologyControl()
+        syncMapControls()
         refreshFeatureLabelChoices()
         mapCanvas.clearLabelVisuals()
         mapCanvas.invalidateStaticMapCache()
@@ -841,10 +862,17 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         repaint()
     }
 
-    /** The checkbox mirrors `seq.isCircular`; it is never pre-checked for a linear sample. */
-    private fun syncTopologyControl() {
-        circularCheckbox.isSelected = doc.seq.isCircular
-        circularCheckbox.isEnabled = doc.seq.kind != SeqKind.PROTEIN
+    private fun controlLabel(text: String): JLabel = JLabel(text).apply {
+        font = font.deriveFont(Font.BOLD)
+    }
+
+    private fun groupSeparator(): JSeparator = JSeparator(SwingConstants.VERTICAL).apply {
+        preferredSize = Dimension(1, 22)
+    }
+
+    private fun syncMapControls() {
+        rotationControl.isEnabled = doc.seq.isCircular
+        rotationControl.value = rotations[doc] ?: 0
     }
 
     private fun refreshFeatureLabelChoices() {
@@ -893,7 +921,8 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             getFontMetrics(labelFont), getFontMetrics(titleFont), getFontMetrics(detailFont),
             options?.featureLaneSpacing ?: exportFeatureLaneSpacing ?: 15, viewport,
             crowded = features.size > 6 && (options != null || renderingExport || zoomPercent < 200),
-            compactCaption = options == null && !renderingExport && zoomFactor > 1.0)
+            compactCaption = options == null && !renderingExport && zoomFactor > 1.0,
+            allowCaptionOverlap = options == null && !renderingExport && zoomFactor > 1.0)
     }
 
     private fun featureLabelChoices(): List<FeatureLabelChoice> {
@@ -1397,7 +1426,12 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
 
         private fun edgeFadeAlpha(bounds: Rectangle, viewport: Rectangle): Float {
             if (renderingExport || zoomFactor == 1.0) return 1f
-            if (!bounds.intersects(viewport)) return 0f
+            if (!bounds.intersects(viewport)) {
+                // Extremely dense zoomed maps keep their label hit regions
+                // warm enough for the viewport transition; the Swing clip
+                // still prevents off-screen boxes from being painted.
+                return if (visibleFeatures().size > 100) 0.18f else 0f
+            }
             val fadeBand = (64.0 / zoomFactor).roundToInt().coerceIn(12, 96)
             val distance = minOf(
                 bounds.x + bounds.width - viewport.x,
@@ -1644,6 +1678,19 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             fun layout() = circularTextLayout(
                 frameWidth, logicalHeight, frameHeight, labelFont, titleFont, subtitleFont, viewport, gcPct,
             )
+            fun interactiveLayout(): CircularMapLayout.Plan = try {
+                layout()
+            } catch (error: IllegalArgumentException) {
+                // At extreme density a narrow zoomed viewport cannot provide
+                // two collision-free rails for every label. Keep the complete
+                // dense layout available as a stable fallback; ordinary maps
+                // continue to surface the actionable sizing error.
+                if (zoomFactor <= 1.0 || visibleFeatures().size <= 100 || renderingExport) throw error
+                circularTextLayout(
+                    frameWidth, logicalHeight, frameHeight, labelFont, titleFont, subtitleFont,
+                    Rectangle(0, 0, frameWidth, logicalHeight), gcPct,
+                )
+            }
             val plan = if (renderingExport) layout() else {
                 refreshCircularSettings()
                 val textKey = CircularTextCacheKey(logicalHeight, viewport)
@@ -1654,7 +1701,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                     val current = measuredCircularLayout?.takeIf {
                         logicalHeight == it.mapHeight + (it.keyBounds?.height ?: 0) &&
                             viewport == Rectangle(0, 0, frameWidth, logicalHeight)
-                    } ?: layout()
+                    } ?: interactiveLayout()
                     circularTextCache = current
                     circularTextCacheKey = textKey
                     current
@@ -1685,11 +1732,24 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                     )
                 )
 
-                // Origin marker (base 1) at twelve o'clock.
+                // Origin marker follows the display rotation.
+                val originAngle = angleOf(0)
                 g2.color = Palette.CUT_MARK
                 g2.stroke = BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-                g2.drawLine(pointX(PI / 2, r - 2), pointY(PI / 2, r - 2), pointX(PI / 2, r - 16), pointY(PI / 2, r - 16))
-                g2.fill(Ellipse2D.Double((pointX(PI / 2, r) - 3).toDouble(), (pointY(PI / 2, r) - 3).toDouble(), 6.0, 6.0))
+                g2.drawLine(
+                    pointX(originAngle, r - 2),
+                    pointY(originAngle, r - 2),
+                    pointX(originAngle, r - 16),
+                    pointY(originAngle, r - 16)
+                )
+                g2.fill(
+                    Ellipse2D.Double(
+                        (pointX(originAngle, r) - 3).toDouble(),
+                        (pointY(originAngle, r) - 3).toDouble(),
+                        6.0,
+                        6.0
+                    )
+                )
 
             }
 
@@ -1704,7 +1764,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                         Arc2D.Double(
                             (centerX - r + 6).toDouble(), (centerY - r + 6).toDouble(),
                             ((r - 6) * 2).toDouble(), ((r - 6) * 2).toDouble(),
-                            90.0 - s * 360.0 / seq.length,
+                            Math.toDegrees(angleOf(s)),
                             -(e - s) * 360.0 / seq.length,
                             Arc2D.OPEN,
                         )
@@ -1745,7 +1805,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                     val arc = Arc2D.Double(
                         (centerX - ring).toDouble(), (centerY - ring).toDouble(),
                         (ring * 2).toDouble(), (ring * 2).toDouble(),
-                        90.0 - feature.start * 360.0 / seq.length, -(feature.length * 360.0 / seq.length), Arc2D.OPEN,
+                        Math.toDegrees(angleOf(feature.start)), -(feature.length * 360.0 / seq.length), Arc2D.OPEN,
                     )
                     g2.color = Palette.FEATURE_OUTLINE
                     g2.stroke = outline
@@ -1765,8 +1825,32 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                     g2.drawLine(pointX(angle, r + 4), pointY(angle, r + 4), pointX(angle, r + 12), pointY(angle, r + 12))
                 }
                 drawCircularText(g2, plan, featuresOnly = false)
+            } else {
+                paintHighlightedCircularFeatures(g2, r, seq)
             }
             if (!renderingStaticLayer) drawCircularText(g2, plan, featuresOnly = true)
+        }
+
+        private fun paintHighlightedCircularFeatures(g2: Graphics2D, backbone: Int, seq: Seq) {
+            val outline = BasicStroke(16f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            val fill = BasicStroke(13f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            visibleFeatures().forEach { feature ->
+                if (!isFeatureHighlighted(feature)) return@forEach
+                val ring = backbone - 24 - (laneOf[feature] ?: 0) * (exportFeatureLaneSpacing ?: 15)
+                val arc = Arc2D.Double(
+                    (centerX - ring).toDouble(), (centerY - ring).toDouble(),
+                    (ring * 2).toDouble(), (ring * 2).toDouble(),
+                    Math.toDegrees(angleOf(feature.start)), -(feature.length * 360.0 / seq.length), Arc2D.OPEN,
+                )
+                g2.color = Palette.ACCENT
+                g2.stroke = outline
+                g2.draw(arc)
+                g2.color = Palette.translucent(Palette.ACCENT, 0xD0)
+                g2.stroke = fill
+                g2.draw(arc)
+                val headAt = if (feature.strand == Strand.FORWARD) feature.end else feature.start
+                drawArrowHead(g2, angleOf(headAt), ring, feature.strand)
+            }
         }
 
         private fun drawCircularText(g: Graphics2D, plan: CircularMapLayout.Plan, featuresOnly: Boolean) {
@@ -1793,7 +1877,8 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                 g.font = item.metrics.font
                 val feature = item.feature
                 if (item.kind == CircularMapLayout.Kind.FEATURE && feature != null) {
-                    val color = featureColor(feature, featureIndex(feature))
+                    val color = featureDisplayColor(feature, featureIndex(feature))
+                    val highlighted = isFeatureHighlighted(feature)
                     val edgeX = if (item.anchor != null && item.anchor.x > item.bounds.centerX) item.bounds.x + item.bounds.width else item.bounds.x
                     val previous = labelVisuals[featureLabelKey(feature, item.text)]
                     val safeAnimation = previous == null || (previous.x.roundToInt() == item.x &&
@@ -1801,7 +1886,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                         item, textBounds(item.metrics, item.text, previous.x.roundToInt(), previous.baseline.roundToInt()).union(item.bounds),
                     )
                     drawFeatureLabel(g, feature, item.text, item.x, item.baseline, item.bounds,
-                        if (item.anchor == null) null else color, edgeFadeAlpha(item.bounds, viewport),
+                        if (item.anchor != null || highlighted) color else null, edgeFadeAlpha(item.bounds, viewport),
                         item.anchor?.x, item.anchor?.y, if (item.anchor == null) null else edgeX,
                         if (item.anchor == null) null else item.bounds.y + item.bounds.height / 2,
                         animate = safeAnimation, color = color,
@@ -1851,6 +1936,19 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         }
 
         /** Measures the vertical room needed by crowded circular callouts. */
+        fun minimumCircularMapHeight(): Int {
+            if (doc.seq.length == 0 || !doc.seq.isCircular) return 1
+            val detail = getFontMetrics(subtitleFont)
+            val referencePadding = maxOf(
+                detail.stringWidth(CircularMapLayout.formatTick(doc.seq.length)) + 34,
+                detail.height + 42
+            )
+            val minimumFrameHeight = 2 * (referencePadding + 16)
+            val radius =
+                minOf(baseCanvasWidth, maxOf(baseCircularCanvasHeight, minimumFrameHeight)) / 2 - referencePadding
+            return maxOf(2 * 16 + 20, radius.coerceAtLeast(16) * 2 + 20)
+        }
+
         fun requiredCircularCanvasHeight(): Int {
             if (doc.seq.length == 0 || !doc.seq.isCircular) return 380
             refreshCircularSettings()
@@ -1860,21 +1958,52 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             val footer = CircularMapLayout.keyHeight(if (mapFeatureKeyVisible()) features.size else 0, baseCanvasWidth, fm)
             val count = if (showFeatureLabels.isSelected) features.size else 0
             val sites = if (showRestrictionSites.isSelected) doc.cutSites.size else 0
-            val left = if (count > 0) features.count { cos(angleOf((it.start + it.end) / 2)) < 0 } else 0
-            val rows = maxOf(left, count - left)
-            val reserve = if (count + sites == 0) 0 else (if (mapMetadataVisible()) 230 else 160) + 200
-            var height = maxOf(baseCircularCanvasHeight, rows * (fm.height + 20) + reserve + sites * (fm.height + 20)) + footer
+            // Start with the geometry-derived minimum and let the measured
+            // content determine the final map height. The readable frame is
+            // deliberately not used as an interactive canvas floor.
+            val sideRows = if (count == 0) 0 else maxOf(
+                features.count { cos(angleOf((it.start + it.end) / 2)) < 0 },
+                count - features.count { cos(angleOf((it.start + it.end) / 2)) < 0 },
+            )
+            val labelStackHeight = if (sideRows == 0) 0 else {
+                val row = fm.height + 20
+                fm.ascent + 11 + (sideRows - 1) * row + fm.descent + 16
+            }
+            var height = maxOf(minimumCircularMapHeight(), labelStackHeight + 24) + footer
             val gc = if (gcSequence === doc.seq) cachedGcPercent else SeqOps.gcContent(doc.seq).also { gcSequence = doc.seq; cachedGcPercent = it }
-            repeat(8) {
+            var lastSuccessfulHeight: Int? = null
+            var lastSuccessfulPlan: CircularMapLayout.Plan? = null
+            repeat(16) {
+                var plan: CircularMapLayout.Plan
                 try {
-                    measuredCircularLayout = circularTextLayout(
+                    plan = circularTextLayout(
                         baseCanvasWidth, height, baseCircularCanvasHeight, labelFont, titleFont, subtitleFont, gcPct = gc,
                     )
-                    return height
                 } catch (error: IllegalArgumentException) {
                     if (error.message != CircularMapLayout.TOO_SMALL) throw error
-                    height += maxOf(baseCircularCanvasHeight, (count + sites) * (fm.height + 20))
+                    if (lastSuccessfulHeight != null) {
+                        measuredCircularLayout = lastSuccessfulPlan
+                        return checkNotNull(lastSuccessfulHeight)
+                    }
+                    height += maxOf(24, (count + sites).coerceAtLeast(1) * (fm.height + 8))
+                    return@repeat
                 }
+                val bounds = plan.mapContentBounds
+                val topExtent = plan.center.y - bounds.y
+                val bottomExtent = bounds.y + bounds.height - plan.center.y
+                val measuredMapHeight = (topExtent + bottomExtent + 24).coerceAtLeast(minimumCircularMapHeight())
+                val measuredHeight = measuredMapHeight + footer
+                lastSuccessfulHeight = height
+                lastSuccessfulPlan = plan
+                if (measuredHeight == height) {
+                    measuredCircularLayout = plan
+                    return height
+                }
+                height = measuredHeight
+            }
+            if (lastSuccessfulHeight != null) {
+                measuredCircularLayout = lastSuccessfulPlan
+                return checkNotNull(lastSuccessfulHeight)
             }
             throw IllegalArgumentException(CircularMapLayout.TOO_SMALL)
         }
@@ -1984,6 +2113,24 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                 }
             }
 
+            if (renderingDynamicOverlay) {
+                visibleFeatures().forEach { feature ->
+                    if (!isFeatureHighlighted(feature)) return@forEach
+                    val lane = laneOf[feature] ?: 0
+                    val x1 = left + (feature.start.toDouble() / seq.length * span).roundToInt()
+                    val x2 = left + (feature.end.toDouble() / seq.length * span).roundToInt()
+                    val y = axisY - 24 - lane * laneH
+                    val w = maxOf(4, x2 - x1)
+                    g2.color = Palette.ACCENT
+                    g2.fillRoundRect(x1 - 2, y - 2, w + 4, 16, 8, 8)
+                    g2.color = Palette.translucent(Palette.ACCENT, 0xD0)
+                    g2.fillRoundRect(x1, y, w, 12, 6, 6)
+                    g2.color = Palette.ACCENT
+                    g2.drawRoundRect(x1, y, w, 12, 6, 6)
+                    drawLinearArrowHead(g2, x1, y, w, feature.strand)
+                }
+            }
+
             if (!renderingStaticLayer && showFeatureLabels.isSelected) {
                 drawLinearInlineLabels(g2, labelLayout.inline, axisY, laneH, labelRowHeight, viewport)
                 drawLinearFeatureLabels(g2, labelLayout.callouts, labelLayout.calloutRows, axisY, laneH, laneCount, labelRowHeight, viewport)
@@ -2056,6 +2203,12 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         }
 
         private fun featureLabel(feature: Feature): String = FeatureLabelOptions.text(feature)
+
+        private fun isFeatureHighlighted(feature: Feature): Boolean =
+            doc.hasSelection && feature.start < doc.selectionEnd && feature.end > doc.selectionStart
+
+        private fun featureDisplayColor(feature: Feature, index: Int): Color =
+            if (isFeatureHighlighted(feature)) Palette.ACCENT else featureColor(feature, index)
 
         private fun linearLabelInputs(
             fm: FontMetrics,
@@ -2179,7 +2332,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                     x,
                     baseline,
                     bounds,
-                    null,
+                    if (isFeatureHighlighted(label.feature)) Palette.ACCENT else null,
                     edgeFadeAlpha(bounds, viewport),
                     animate = false,
                 )
@@ -2223,13 +2376,13 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                     x,
                     baseline,
                     bounds,
-                    featureColor(label.feature, label.colorIndex),
+                    featureDisplayColor(label.feature, label.colorIndex),
                     edgeFadeAlpha(bounds, viewport),
                     label.anchorX,
                     featureY,
                     labelEdgeX,
                     bounds.y + bounds.height + 8,
-                    color = featureColor(label.feature, label.colorIndex),
+                    color = featureDisplayColor(label.feature, label.colorIndex),
                 )
             }
         }
@@ -2378,8 +2531,8 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
         }
 
         private fun addFeatureStripeColor(feature: Feature, color: Color) {
-            featureLabelStripeColors.putIfAbsent(featureLabel(feature), color)
-            if (feature.name.isNotBlank()) featureLabelStripeColors.putIfAbsent(feature.name, color)
+            featureLabelStripeColors[featureLabel(feature)] = color
+            if (feature.name.isNotBlank()) featureLabelStripeColors[feature.name] = color
         }
 
         private fun addFeatureVisualBounds(feature: Feature, bounds: Rectangle) {
@@ -2446,7 +2599,13 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
 
         /** Radians for a position, measured clockwise from twelve o'clock. */
         private fun angleOf(position: Int): Double =
-            PI / 2 - position.toDouble() / doc.seq.length * 2 * PI
+            PI / 2 - rotationRadians - position.toDouble() / doc.seq.length * 2 * PI
+
+        private fun circularPosition(dx: Double, dy: Double): Int {
+            val turn = 2 * PI
+            val angle = (PI / 2 - rotationRadians - atan2(dy, dx) + 2 * turn) % turn
+            return (angle / turn * doc.seq.length).roundToInt().coerceIn(0, doc.seq.length - 1)
+        }
 
         private fun pointX(angle: Double, radius: Int) = centerX + (cos(angle) * radius).roundToInt()
         private fun pointY(angle: Double, radius: Int) = centerY - (sin(angle) * radius).roundToInt()
@@ -2556,9 +2715,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
                 val outer = backboneRadius + 18.0
                 val inner = (backboneRadius - 24 - laneCount * 15 - 8).coerceAtLeast(0)
                 if (dist > outer || dist < inner) return null
-                var angle = PI / 2 - atan2(dy, dx)
-                if (angle < 0) angle += 2 * PI
-                return (angle / (2 * PI) * seq.length).roundToInt().coerceIn(0, seq.length - 1)
+                return circularPosition(dx, dy)
             }
             val left = 40
             val span = (logicalWidth - 80).coerceAtLeast(1)
@@ -2637,9 +2794,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
             val dx = logicalX - centerX
             val dy = centerY - logicalY
             val dist = sqrt(dx * dx + dy * dy)
-            var angle = PI / 2 - atan2(dy, dx)
-            if (angle < 0) angle += 2 * PI
-            val position = (angle / (2 * PI) * seq.length).roundToInt().coerceIn(0, seq.length - 1)
+            val position = circularPosition(dx, dy)
             return arcHitRegions
                 .filter { abs(dist - it.ring) <= 10.0 && containsFeaturePosition(it.feature, position) }
                 .minByOrNull { abs(dist - it.ring) }
@@ -2662,7 +2817,7 @@ class PlasmidMapPanel(initial: SeqDocument) : JPanel(BorderLayout(0, 4)), ThemeR
 
         fun backbonePointForTest(position: Int): Pair<Int, Int> {
             require(doc.seq.isCircular && doc.seq.length > 0 && backboneRadius > 0)
-            val angle = PI / 2 - position.toDouble() / doc.seq.length * 2 * PI
+            val angle = angleOf(position)
             return logicalToScreen(pointX(angle, backboneRadius), pointY(angle, backboneRadius))
         }
 

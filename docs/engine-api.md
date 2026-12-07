@@ -64,8 +64,9 @@ val genbank = SeqIO.write(seq, SeqFormat.GENBANK)
 Use `preferredSaveFormat(seq)` when preserving annotations, topology, primers,
 or molecule properties. Legacy proprietary format support is converter-backed:
 register a command containing `{in}` and ensure that it emits FASTA, GenBank,
-EMBL, or GFF3. Direct SnapGene `.dna` import is intentionally deferred pending
-legal and format review; export a supported GenBank record before loading it.
+EMBL, or GFF3. The desktop's read-only SnapGene import uses
+`SnapGeneImport.read(file)`, which returns a sequence and notices for
+unsupported metadata.
 
 ## Analysis and design
 

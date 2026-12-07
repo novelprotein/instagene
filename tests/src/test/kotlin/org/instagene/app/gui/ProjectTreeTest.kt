@@ -16,6 +16,38 @@ import kotlin.test.*
  */
 class ProjectTreeTest {
 
+    @Test
+    fun asynchronousRefreshKeepsSelectionAndDiscardsAnOlderProject() {
+        val old = Files.createTempDirectory("tree-old").toFile()
+        val current = Files.createTempDirectory("tree-current").toFile()
+        val stale = old.resolve("old.fa").apply { writeText(">old\nACGT\n") }
+        val folder = current.resolve("nested").apply { mkdir() }
+        val selected = folder.resolve("current.fa").apply { writeText(">current\nACGT\n") }
+        val panel = onEdt { ProjectTreePanel({}, {}, {}, { emptyList() }) }
+        try {
+            onEdt {
+                panel.setProject(SeqProject.open(old))
+                panel.setProject(SeqProject.open(current))
+            }
+            assertTrue(awaitEdt(10_000) { onEdt { panel.nodeFor(selected) != null } })
+            val before = onEdt {
+                assertNull(panel.nodeFor(stale))
+                panel.reveal(selected)
+                panel.nodeFor(selected)!!.also { panel.refresh() }
+            }
+            assertTrue(awaitEdt(10_000) { onEdt { panel.nodeFor(selected)?.let { it !== before } == true } })
+            onEdt {
+                assertEquals(selected, panel.selectedProjectFile())
+                assertTrue(panel.tree.isExpanded(pathTo(panel.nodeFor(folder)!!)))
+                assertNull(panel.nodeFor(stale))
+            }
+        } finally {
+            onEdt { panel.setProject(null) }
+            old.deleteRecursively()
+            current.deleteRecursively()
+        }
+    }
+
     private fun <T> onEdt(block: () -> T): T {
         if (SwingUtilities.isEventDispatchThread()) return block()
         var result: T? = null
@@ -79,10 +111,14 @@ class ProjectTreeTest {
         a.deleteOnExit()
         b.deleteOnExit()
 
-        onEdt {
+        val content = onEdt {
             val content = InstaGeneContent()
             assertTrue(projectTree(content).isEmpty())
             content.openProjectAt(root)
+            content
+        }
+        assertTrue(awaitEdt { projectTree(content).nodeFor(b) != null })
+        onEdt {
             val files = projectTree(content).files().map { it.name }
             assertEquals(
                 listOf("b.gb", "a.fasta", "notes.txt"),
@@ -102,6 +138,7 @@ class ProjectTreeTest {
 
         val content = onEdt { InstaGeneContent() }
         content.openProjectAt(root)
+        assertTrue(awaitEdt { projectTree(content).nodeFor(a) != null })
 
         onEdt {
             val panel = projectTree(content)
@@ -187,9 +224,13 @@ class ProjectTreeTest {
         a.deleteOnExit()
         b.deleteOnExit()
 
-        onEdt {
+        val content = onEdt {
             val content = InstaGeneContent()
             content.openProjectAt(root)
+            content
+        }
+        assertTrue(awaitEdt { projectTree(content).nodeFor(b) != null })
+        onEdt {
             val panel = content.projectTreePanel
             assertEquals("a.fasta", panel.labelFor(a), "root-level files show only their name")
             assertEquals(File("sub", "b.gb").path, panel.labelFor(b), "nested files show their project-relative path")

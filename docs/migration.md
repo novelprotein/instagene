@@ -8,10 +8,11 @@ after import.
 
 ## From SnapGene
 
-Direct `.dna` import is deferred while format compatibility and legal terms are
-reviewed. In SnapGene, export the record as GenBank, then open the `.gb` or
-`.gbk` file in InstaGene. Compare feature locations, circular topology, primer
-sequences, and any custom qualifiers before continuing work.
+Open a `.dna` file in the desktop app to import the sequence, topology,
+supported feature and primer annotations, and descriptive notes. Review the import notices, then use **Save As**
+to save a new GenBank record. For a file that fails to import or contains
+unsupported content, export GenBank in SnapGene and open that copy. Compare
+feature locations, circular topology, primers, and custom qualifiers.
 
 ## From ApE
 

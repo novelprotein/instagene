@@ -1,8 +1,10 @@
 ﻿package org.instagene.app.gui
 
+import org.instagene.app.gui.menu.FileMenu
 import org.instagene.app.gui.menu.ViewMenu
 import org.instagene.app.gui.prefs.AnalysisDefaults
 import org.instagene.app.gui.prefs.Prefs
+import org.instagene.core.project.ProjectImportedRecord
 import org.instagene.core.project.ProjectLayout
 import org.instagene.core.project.SeqProject
 import org.instagene.core.sequence.Seq
@@ -20,6 +22,41 @@ import kotlin.test.*
  * shared tool panels rebinding to whichever document is active.
  */
 class DocumentTabsTest {
+
+    @Test
+    fun segmentedAnnotationsSurviveEditUndoAndGenBankReopen() = onEdt {
+        val reverse = org.instagene.core.sequence.Strand.REVERSE
+        val segments = listOf(
+            org.instagene.core.sequence.FeatureSegment(0, 2, reverse),
+            org.instagene.core.sequence.FeatureSegment(6, 8, reverse),
+        )
+        val feature = org.instagene.core.sequence.Feature(
+            "joined", start = 0, end = 8, strand = reverse, segments = segments,
+            qualifiers = mapOf("note" to listOf("segmented")),
+        )
+        val source = Seq(
+            name = "roundtrip", bases = "ACGTACGT", topology = org.instagene.core.sequence.Topology.CIRCULAR,
+            features = listOf(feature)
+        )
+        val document = org.instagene.app.gui.document.SeqDocument(source)
+        document.mutate("insert") { it.insertAt(4, "AA") }
+        assertEquals(listOf(0 to 2, 8 to 10), document.seq.features.single().segments.map { it.start to it.end })
+        assertTrue(document.undo())
+        assertEquals(source, document.seq)
+        assertTrue(document.redo())
+        val path = Files.createTempFile("joined-annotation", ".gb").toFile()
+        val reopened = try {
+            path.writeText(org.instagene.core.io.GenBank.write(document.seq))
+            (org.instagene.app.gui.file.FileOpenService.load(path) as org.instagene.app.gui.file.OpenedFile.Sequence).sequence
+        } finally {
+            path.delete()
+        }
+        val saved = reopened.features.single()
+        assertEquals(feature.name, saved.name)
+        assertEquals(reverse, saved.strand)
+        assertEquals(document.seq.features.single().segments, saved.segments)
+        assertEquals(listOf("segmented"), saved.qualifiers["note"])
+    }
 
     private fun <T> onEdt(block: () -> T): T {
         if (SwingUtilities.isEventDispatchThread()) return block()
@@ -103,6 +140,31 @@ class DocumentTabsTest {
             assertTrue(content.closeTab(second, force = true))
             assertEquals(1, content.docTabs.tabCount)
             assertSame(first, content.activeDocument)
+        }
+    }
+
+    @Test
+    fun inlineSplitToggleSwitchesBetweenSequenceAndSplitView() {
+        onEdt {
+            val content = InstaGeneContent()
+            try {
+                content.newDocument()
+                content.toolTabs.selectedIndex = content.toolTabs.indexOfTab("Sequence")
+
+                content.toggleSplitView()
+                assertEquals("Sequence", content.toolTabs.getTitleAt(content.toolTabs.selectedIndex))
+
+                content.toggleSplitView()
+                assertEquals("Sequence", content.toolTabs.getTitleAt(content.toolTabs.selectedIndex))
+
+                content.toolTabs.selectedIndex = content.toolTabs.indexOfTab("Map")
+                content.toggleSplitView()
+                assertEquals("Map", content.toolTabs.getTitleAt(content.toolTabs.selectedIndex))
+                content.toggleSplitView()
+                assertEquals("Map", content.toolTabs.getTitleAt(content.toolTabs.selectedIndex))
+            } finally {
+                content.dispose()
+            }
         }
     }
 
@@ -194,6 +256,36 @@ class DocumentTabsTest {
     }
 
     @Test
+    fun openingMultiRecordFileCreatesSeparateSaveDestinations() {
+        val file = Files.createTempFile("records", ".fasta").toFile()
+        val copy = Files.createTempFile("record-copy", ".fasta").toFile()
+        try {
+            val original = ">first\nACGT\n>second\nTGCATG\n"
+            file.writeText(original)
+            val content = onEdt { InstaGeneContent() }
+            onEdt { content.openFileInTab(file) }
+            assertTrue(awaitEdt { content.docTabs.tabCount == 2 })
+            onEdt {
+                for ((index, name) in listOf("first", "second").withIndex()) {
+                    content.docTabs.selectedIndex = index
+                    assertEquals(name, content.activeDocument.seq.name)
+                    assertNull(content.activeDocument.file)
+                    assertEquals(file.absoluteFile.normalize().path, content.activeDocument.seq.metadata["SOURCE_FILE"])
+                }
+                val menu = FileMenu(null, content.activeDocument)
+                menu.saveToFile(file)
+                menu.saveToFile(copy)
+            }
+            assertTrue(awaitEdt { content.activeDocument.file == copy })
+            assertEquals(original, file.readText())
+            assertTrue(copy.readText().contains("TGCATG"))
+        } finally {
+            file.delete()
+            copy.delete()
+        }
+    }
+
+    @Test
     fun originalToolPositionsRestoreAndRoundTripAfterMovingThePanels() = onEdt {
         val prefs = Prefs().apply {
             update { it.copy(activeTab = 8, analysisDefaults = AnalysisDefaults(lastTool = "Enzymes")) }
@@ -272,6 +364,35 @@ class DocumentTabsTest {
                 abs(content.projectSplit.dividerLocation - 400) <= 2,
                 "the project ratio must be converted once, then kept as a fixed width",
             )
+        }
+    }
+
+    @Test
+    fun restoresAndReloadsTheSelectedImportedRecordWithoutBindingItsSourceForSave() {
+        val root = Files.createTempDirectory("instagene-project-records").toFile()
+        val source = root.resolve("reads.fa").apply { writeText(">first\nAAAA\n>chosen\nCCCC\n") }
+        val record = ProjectImportedRecord("reads.fa", 1, "chosen", 0)
+        SeqProject.create(root).apply { setImportedRecords(listOf(record), record); save() }
+        val content = onEdt { InstaGeneContent() }
+        try {
+            onEdt { content.openProjectAt(root) }
+            assertTrue(awaitEdt { content.docTabs.tabCount == 1 })
+            val document = onEdt { content.activeDocument }
+            assertEquals("chosen", document.seq.name)
+            assertNull(document.file)
+            source.writeText(">chosen\nCCCC\n>first\nAAAA\n")
+            onEdt { content.reloadProjectFromDisk() }
+            assertTrue(awaitEdt { SeqProject.open(root).manifest.importedRecords.single().index == 0 })
+            assertNull(document.file)
+            assertEquals(0, SeqProject.open(root).manifest.importedRecords.single().index)
+
+            source.writeText(">first\nTTTT\n")
+            onEdt { content.reloadProjectFromDisk() }
+            assertTrue(awaitEdt { content.projectReloadStatus().contains("unavailable") })
+            assertEquals("CCCC", document.seq.bases)
+        } finally {
+            onEdt { content.dispose() }
+            root.deleteRecursively()
         }
     }
 

@@ -56,6 +56,21 @@ class CircularMapTextLayoutTest {
         assertClear(plan, 900, 900)
     }
 
+    @Test
+    fun measuredContentBoundsExcludeUnusedMapHeadroomAndIncludeTheKey() {
+        val fm = metrics()
+        val inputs = features(6)
+        val plan = CircularMapLayout.create(
+            800, 1200, 600, 10_000, inputs, emptyList(),
+            "Plasmid", listOf("10000 bp dna circular", "GC 50.0%"), true, true, fm, fm, fm
+        )
+
+        assertTrue(plan.mapContentBounds.height < plan.mapHeight)
+        assertTrue(plan.contentBounds.contains(plan.mapContentBounds))
+        assertTrue(plan.keyBounds != null)
+        assertTrue(plan.contentBounds.contains(checkNotNull(plan.keyBounds)))
+    }
+
     @Test fun denseFeaturesSitesCaptionsAndKeyHaveDisjointMeasuredBounds() {
         for (size in listOf(14, 24)) {
             val fm = metrics(size)

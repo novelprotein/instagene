@@ -13,18 +13,9 @@ import org.instagene.app.gui.tool.feature.FeaturesPanel
 import org.instagene.app.gui.tool.library.LibraryPanel
 import org.instagene.app.gui.tool.primer.PrimersPanel
 import org.instagene.app.gui.tool.sequence.SequenceView
-import org.instagene.core.project.SeqProject
 import org.instagene.core.enzyme.Enzymes
-import org.instagene.core.sequence.Feature
-import org.instagene.core.sequence.FeatureSegment
-import org.instagene.core.sequence.PrimerAnnotation
-import org.instagene.core.sequence.ReferenceCitations
-import org.instagene.core.sequence.Seq
-import org.instagene.core.sequence.SeqKind
-import org.instagene.core.sequence.SequenceRecordMetadata
-import org.instagene.core.sequence.SequenceReference
-import org.instagene.core.sequence.Strand
-import org.instagene.core.sequence.Topology
+import org.instagene.core.project.SeqProject
+import org.instagene.core.sequence.*
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.MouseEvent
@@ -146,7 +137,11 @@ class ContextMenuTest {
             val doc = content.openSequence(Seq("source", "CCCATGAAATAAGGG"))
             val view = content.sequenceView
             doc.select(3, 12)
-            fun selectionMenu() = popupAt(view).item("Use Selection In") as JMenu
+            fun selectionPopup() = popupAt(view)
+            fun selectionMenu() = selectionPopup().item("Use Selection In") as JMenu
+
+            assertTrue(selectionPopup().item("Cite with Existing Reference…").isEnabled)
+            assertTrue(selectionPopup().item("Add Reference and Cite…").isEnabled)
 
             selectionMenu().item("Search").doClick()
             assertEquals("Search", content.analysisPanel.selectedTool())
@@ -323,17 +318,23 @@ class ContextMenuTest {
     }
 
     @Test
-    fun projectTreeContextMenuItemsHaveTooltips() = onEdt {
+    fun projectTreeContextMenuItemsHaveTooltips() {
         val root = Files.createTempDirectory("project-menu").toFile()
         val file = File(root, "a.fasta").apply { writeText(">a\nAAAA\n") }
         SeqProject.create(root).save()
-        val panel = ProjectTreePanel({}, {}, {}, { emptyList() })
-        panel.setProject(SeqProject.open(root))
-        panel.reveal(file)
-
-        popupClick(panel.tree)
-
-        assertMenuTooltips(panel.tree.componentPopupMenu)
+        val result = java.util.concurrent.CompletableFuture<Unit>()
+        onEdt {
+            val panel = ProjectTreePanel({}, {}, {}, { emptyList() })
+            panel.setProject(SeqProject.open(root))
+            panel.whenTreeReady {
+                runCatching {
+                    panel.reveal(file)
+                    popupClick(panel.tree)
+                    assertMenuTooltips(panel.tree.componentPopupMenu)
+                }.fold({ result.complete(Unit) }, { result.completeExceptionally(it) })
+            }
+        }
+        result.get(10, java.util.concurrent.TimeUnit.SECONDS)
     }
 
     private fun JTable.columnName(column: Int): String =

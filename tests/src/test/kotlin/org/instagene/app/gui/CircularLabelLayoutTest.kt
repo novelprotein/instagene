@@ -17,6 +17,15 @@ class CircularLabelLayoutTest {
     }
 
     @Test
+    fun anchoredCalloutsStayNearTheirFeatureAnchors() {
+        val anchors = listOf(80, 120, 160)
+        val baselines = CircularLabelLayout.anchoredBaselines(anchors, metrics, 500, 0)
+
+        assertTrue(baselines.zip(anchors).all { (baseline, anchor) -> kotlin.math.abs(baseline - anchor) <= 8 })
+        assertTrue(baselines.zipWithNext().all { (first, second) -> second - first >= metrics.height + 14 })
+    }
+
+    @Test
     fun crowdedCalloutsUseTheCanvasWhenTheViewportIsTooShort() {
         assertEquals(listOf(162, 195, 228), CircularLabelLayout.baselines(3, metrics, 100, 60, 380, 0))
     }

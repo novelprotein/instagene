@@ -54,7 +54,10 @@ object FileTypes {
 
     /** Every regular file that the unified File → Open flow can route. */
     val supportedOpenExtensions: Set<String> =
-        (sequenceExtensions + alignmentExtensions + chromatogramExtensions + textExtensions + imageExtensions + pdfExtensions).toSortedSet()
+        (sequenceExtensions + alignmentExtensions + chromatogramExtensions + textExtensions + imageExtensions + pdfExtensions + setOf(
+            "dna",
+            "json"
+        )).toSortedSet()
 
     /** The file filter for the unified open dialog. Directories remain selectable for projects. */
     fun supportedOpenFileFilter(): FileNameExtensionFilter =

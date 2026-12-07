@@ -36,8 +36,17 @@ class AnalysisPanelTest {
         assertEquals(
             listOf(
                 "Search", "Alignment", "Repeats / Dot Plot", "Enzyme Reports", "CpG Methylation", "Assembly", "PCR / Mutagenesis", "Translation / Structure",
-                "Virtual Gel", "Calculators", "NCBI / BLAST", "Chromatogram",
-                "CRISPR / gRNA", "Sanger Alignment", "Primer Thermo", "Plasmid DB", "Site Domestication",
+                "Virtual Gel",
+                "Calculators",
+                "NCBI / BLAST",
+                "UniProt",
+                "Chromatogram",
+                "CRISPR / gRNA",
+                "Sanger Alignment",
+                "Sanger Contigs",
+                "Primer Thermo",
+                "Plasmid DB",
+                "Site Domestication",
                 "Statistics / Graphs",
             ),
             panel.toolNames(),
@@ -64,7 +73,8 @@ class AnalysisPanelTest {
         val navigation = descendants(panel, JTree::class.java).single { it.name == "analysisToolNavigation" }
         pattern.text = "ACGT"
         filter.text = "verify results"
-        assertEquals(listOf("Verify Results", "Virtual Gel", "Chromatogram", "Sanger Alignment"),
+        assertEquals(
+            listOf("Verify Results", "Virtual Gel", "Chromatogram", "Sanger Alignment", "Sanger Contigs"),
             (0 until navigation.rowCount).map { navigation.getPathForRow(it).lastPathComponent.toString() })
         assertEquals("Search", panel.selectedTool())
         filter.text = "no matching analysis"
@@ -120,6 +130,72 @@ class AnalysisPanelTest {
         assertTrue("Analyze" in labels)
         assertTrue("Export plot" in labels)
         assertTrue("Export repeats" in labels)
+    }
+
+    @Test
+    fun gelLayoutRoundTripPreservesSettingsAndBands() {
+        val settings = org.instagene.core.analysis.GelSettings(1.5, 30, 90, org.instagene.core.analysis.GelBuffer.TBE)
+        val ladder = org.instagene.core.analysis.VirtualGel.LADDERS.first()
+        val result = org.instagene.core.analysis.VirtualGel.run(
+            listOf(org.instagene.core.analysis.GelLane.SizeStandard(ladder.name, ladder)), settings,
+        )
+        val layout = Class.forName("org.instagene.core.analysis.GelLayoutFile")
+        val original =
+            layout.getConstructor(org.instagene.core.analysis.VirtualGelResult::class.java).newInstance(result)
+        val encoded = layout.getMethod("encode").invoke(original) as String
+        assertEquals(original, layout.getMethod("decode", String::class.java).invoke(null, encoded))
+    }
+
+    @Test
+    fun gelWorkspaceAddsMovesAndRemovesLanes() = onEdt {
+        val panel = AnalysisPanel(SeqDocument(Seq("first", "ACGTACGT")), {}, { _, _ -> })
+        panel.selectTool("Virtual Gel")
+        fun button(label: String) = descendants(panel, JButton::class.java).single { it.text == label }
+        val lanes = descendants(panel, JList::class.java).single()
+        button("Run gel").doClick()
+        panel.bindDocument(SeqDocument(Seq("second", "TGCATGCA")))
+        button("Add Current Lane").doClick()
+        assertEquals(3, lanes.model.size)
+        assertEquals("3. second", lanes.model.getElementAt(2))
+        button("Move Up").doClick()
+        assertEquals("2. second", lanes.model.getElementAt(1))
+        button("Remove Lane").doClick()
+        assertEquals(2, lanes.model.size)
+        assertEquals("2. first", lanes.model.getElementAt(1))
+    }
+
+    @Test
+    fun traceCorrectionsRoundTripAndUndoWithoutWritingTheOriginal() = onEdt {
+        val source = Files.createTempFile("instagene-trace", ".ab1").toFile()
+        val sidecar = Files.createTempFile("instagene-corrections", ".json").toFile()
+        try {
+            source.writeText("original trace bytes")
+            val panel = AnalysisPanel(SeqDocument(Seq("trace", "ACGT")), {}, { _, _ -> })
+            panel.showChromatogram(org.instagene.core.alignment.ChromatogramRecord("read", "ACGT"), source)
+            val type = Class.forName("org.instagene.app.gui.analysis.alignment.ChromatogramAnalysisPanel")
+            val viewer = descendants(panel, type.asSubclass(Component::class.java)).single()
+            val output = descendants(viewer, JTextArea::class.java).single()
+            val correct =
+                type.getDeclaredMethod("correctCall", Int::class.javaPrimitiveType, Char::class.javaPrimitiveType)
+                    .apply { isAccessible = true }
+            val save =
+                type.getDeclaredMethod("saveCorrectionsTo", java.io.File::class.java).apply { isAccessible = true }
+            val load =
+                type.getDeclaredMethod("loadCorrectionsFrom", java.io.File::class.java).apply { isAccessible = true }
+            val undo = descendants(viewer, JButton::class.java).single { it.text == "Undo correction" }
+            correct.invoke(viewer, 1, 'A')
+            assertTrue(output.text.contains("[original call: C]"))
+            kotlin.test.assertFailsWith<java.lang.reflect.InvocationTargetException> { save.invoke(viewer, source) }
+            save.invoke(viewer, sidecar)
+            undo.doClick()
+            assertTrue(!output.text.contains("[original call: C]"))
+            load.invoke(viewer, sidecar)
+            assertTrue(output.text.contains("[original call: C]"))
+            assertEquals("original trace bytes", source.readText())
+        } finally {
+            source.delete()
+            sidecar.delete()
+        }
     }
 
     @Test

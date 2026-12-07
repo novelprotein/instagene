@@ -90,6 +90,10 @@ class SeqProject private constructor(
         manifest = manifest.copy(layout = layout)
     }
 
+    fun setImportedRecords(records: List<ProjectImportedRecord>, active: ProjectImportedRecord?) {
+        manifest = manifest.copy(importedRecords = records, activeImportedRecord = active)
+    }
+
     // ---------------------------------------------------------------- paths
 
     /**

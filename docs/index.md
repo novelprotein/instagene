@@ -72,11 +72,10 @@ those formats require a separately configured converter. They are not bundled
 parsers and should not be treated as native support. See the GUI settings and
 the [Engine API](engine-api.md) for the converter contract.
 
-SnapGene `.dna` files are deliberately not imported directly while their
-license and format compatibility are under review. Export the record as
-GenBank from SnapGene, then open the `.gb`/`.gbk` file in InstaGene. This
-preserves the supported, inspectable conversion path without implying native
-SnapGene compatibility. The [format matrix](formats.md) and
+The desktop app can import SnapGene `.dna` sequence, topology, and supported
+feature annotations. Review the import notices before saving a new file.
+GenBank export from SnapGene remains an alternative for migration.
+The [format matrix](formats.md) and
 [migration guide](migration.md) distinguish built-in support from
 converter-backed and deferred routes.
 

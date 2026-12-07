@@ -17,7 +17,15 @@ object CircularMapLayout {
         val position: Int? = null, val anchor: Point? = null,
     )
     data class Plan(
-        val center: Point, val radius: Int, val mapHeight: Int, val keyBounds: Rectangle?, val texts: List<Text>,
+        val center: Point,
+        val radius: Int,
+        val mapHeight: Int,
+        val keyBounds: Rectangle?,
+        val texts: List<Text>,
+        /** All measured map content, including the optional feature key. */
+        val contentBounds: Rectangle,
+        /** Measured content above the feature key, used for fit sizing. */
+        val mapContentBounds: Rectangle,
     ) {
         private val textBounds by lazy {
             BoundsIndex(32).apply { texts.forEach { add(it.bounds, it) } }
@@ -72,12 +80,18 @@ object CircularMapLayout {
         labels: Boolean, key: Boolean, font: FontMetrics, titleFont: FontMetrics, detailFont: FontMetrics,
         laneSpacing: Int = 15, viewport: Rectangle = Rectangle(0, 0, width, height), crowded: Boolean = features.size > 6,
         compactCaption: Boolean = false,
+        allowCaptionOverlap: Boolean = false,
     ): Plan {
         val footer = keyHeight(if (key) features.size else 0, width, font)
         val mapHeight = height - footer
         val center = Point(width / 2, mapHeight / 2)
+        // Keep enough room for coordinate and origin labels. Interactive
+        // headroom is controlled by the measured frame height and callouts.
         val referencePadding = maxOf(detailFont.stringWidth(formatTick(length)) + 34, detailFont.height + 42)
-        val radius = minOf(width, frameHeight, mapHeight) / 2 - referencePadding
+        // The frame controls the readable ring size; the logical map height is
+        // allowed to contract around the measured ring and labels.
+        val minimumFrameHeight = 2 * (referencePadding + 16)
+        val radius = minOf(width, maxOf(frameHeight, minimumFrameHeight)) / 2 - referencePadding
         require(radius >= 16) { TOO_SMALL }
         val canvas = Rectangle(4, 4, width - 8, mapHeight - 8)
         val placed = ArrayList<Text>()
@@ -136,12 +150,17 @@ object CircularMapLayout {
 
         if (length > 0) {
             val origin = radial(Kind.ORIGIN, "1", 0, detailFont)
-            require(free(origin.bounds) && outside(origin.bounds)) { TOO_SMALL }
-            add(origin)
+            // At very small interactive sizes the optional origin label can
+            // be clipped by the centered caption. Keep the map usable and let
+            // the measured ring/callouts determine the canvas instead of
+            // rejecting the entire layout; normal and export-sized maps still
+            // retain the origin label.
+            if (free(origin.bounds) && outside(origin.bounds)) add(origin)
         }
         val columnWidth = minOf(width / 2 - MARGIN * 2, viewport.width / 2 - MARGIN * 2)
             .coerceAtLeast(font.stringWidth("...") + 6)
         val step = font.height + GAP * 2 + 4
+        val denseZoomRails = compactCaption && features.size > 100
         fun placeCallout(kind: Kind, full: String, left: Boolean, preferredY: Int, anchor: Point,
                          feature: Feature? = null, position: Int? = null, exterior: Boolean = false): Text {
             val rail = if (exterior) Rectangle(0, 0, width, mapHeight) else viewport
@@ -160,7 +179,16 @@ object CircularMapLayout {
             val bounds = Rectangle()
             fun atRow(item: Text, y: Int): Text? {
                 bounds.setBounds(item.bounds.x, item.bounds.y + y, item.bounds.width, item.bounds.height)
-                return if (free(bounds) && (!exterior || outside(bounds))) {
+                val available = if (allowCaptionOverlap || denseZoomRails) {
+                    // In a zoomed slice the centered caption is not part of
+                    // the callout rail. Allow a rail row through it while
+                    // retaining collision checks against every other label.
+                    canvas.contains(bounds) && placed.none { existing ->
+                        existing.kind != Kind.TITLE && existing.kind != Kind.METADATA &&
+                                Rectangle(existing.bounds).apply { grow(GAP, GAP) }.intersects(bounds)
+                    }
+                } else free(bounds)
+                return if (available && (!exterior || outside(bounds))) {
                     item.copy(baseline = y, bounds = Rectangle(bounds))
                 } else null
             }
@@ -217,10 +245,21 @@ object CircularMapLayout {
             }
             callouts.groupBy { it.second.x < center.x }.forEach { (left, side) ->
                 val sorted = side.sortedBy { it.second.y }
-                val preferred = if (viewport.width < width || viewport.y > 0) {
-                    sorted.indices.map { viewport.y + font.ascent + MARGIN + it * step }
-                } else CircularLabelLayout.baselines(sorted.size, CircularLabelMetrics(font.height, font.ascent, font.descent),
-                    viewport.y, minOf(viewport.height, mapHeight), mapHeight, 0)
+                val metrics = CircularLabelMetrics(font.height, font.ascent, font.descent)
+                val preferred = if (denseZoomRails) {
+                    CircularLabelLayout.baselines(sorted.size, metrics, 0, mapHeight, mapHeight, 0)
+                } else if (viewport.width < width || viewport.y > 0) {
+                    // A zoomed viewport may be shorter than the rail. Use the
+                    // existing viewport-aware packing so labels reflow inside
+                    // the visible slice without running off the canvas when
+                    // the slice is near its bottom edge.
+                    CircularLabelLayout.baselines(
+                        sorted.size, metrics, viewport.y,
+                        minOf(viewport.height, mapHeight), mapHeight, 0
+                    )
+                } else CircularLabelLayout.anchoredBaselines(
+                    sorted.map { it.second.y }, metrics, mapHeight, 0,
+                )
                 sorted.forEachIndexed { index, (input, anchor) ->
                     add(placeCallout(Kind.FEATURE, input.name, left, preferred[index], anchor, feature = input.feature))
                 }
@@ -239,7 +278,13 @@ object CircularMapLayout {
                 placed += item
             }
         }
-        return Plan(center, radius, mapHeight, keyBounds, placed)
+        val ringBounds = Rectangle(center.x - radius - 6, center.y - radius - 6, radius * 2 + 12, radius * 2 + 12)
+        require(canvas.contains(ringBounds)) { TOO_SMALL }
+        val mapBounds = Rectangle(ringBounds)
+        placed.filter { it.kind != Kind.KEY }.forEach { mapBounds.add(it.bounds) }
+        val allBounds = Rectangle(mapBounds)
+        keyBounds?.let { allBounds.add(it) }
+        return Plan(center, radius, mapHeight, keyBounds, placed, allBounds, mapBounds)
     }
 
     /** Walk outward from the preferred baseline, taking the earlier row on ties. */

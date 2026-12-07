@@ -463,6 +463,39 @@ class InfoPanelMetadataTest {
     }
 
     @Test
+    fun referenceActionsNavigateToLinkedFeatures() {
+        onEdt {
+            val document = SeqDocument(
+                Seq(
+                    name = "record",
+                    bases = "ACGTACGT",
+                    features = listOf(
+                        Feature("linked", "gene", 1, 4, qualifiers = mapOf("citation" to listOf("[1]"))),
+                        Feature("unlinked", "gene", 5, 7),
+                    ),
+                    recordMetadata = SequenceRecordMetadata(
+                        references = listOf(SequenceReference("1", title = "Source")),
+                    ),
+                )
+            )
+            val selectedRows = mutableListOf<Set<Int>>()
+            val revealedRanges = mutableListOf<Pair<Int, Int>>()
+            val panel = InfoPanel(document)
+            panel.configureReferenceNavigation(
+                onSelectCitedFeatures = { selectedRows += it },
+                onRevealCitedFeature = { start, end -> revealedRanges += start to end },
+            )
+            panel.referencesList.setSelectedIndex(0)
+
+            findButton(panel, "Select in Features").doClick()
+            findButton(panel, "Reveal in Sequence").doClick()
+
+            assertEquals(listOf(setOf(0)), selectedRows)
+            assertEquals(listOf(1 to 4), revealedRanges)
+        }
+    }
+
+    @Test
     fun validatesAndNormalizesReferenceInputs() {
         assertEquals(null, ReferenceEditor.validate(SequenceReference(authors = "Author only")).reference)
         assertEquals(ReferenceEditor.Field.LINK,

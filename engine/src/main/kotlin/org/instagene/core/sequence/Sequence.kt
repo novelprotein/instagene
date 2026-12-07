@@ -249,6 +249,15 @@ data class RecordHeaderField(val key: String, val value: String)
 
 /** Bibliographic reference carried by a sequence record. */
 @Serializable
+data class CitedRange(val start: Int, val end: Int) {
+    init {
+        require(start >= 0 && end > start)
+    }
+
+    override fun toString(): String = "${start + 1}–$end"
+}
+
+@Serializable
 data class SequenceReference(
     val reference: String = "",
     val authors: String = "",
@@ -257,6 +266,7 @@ data class SequenceReference(
     val pubMed: String? = null,
     val medLine: String? = null,
     val sourceUrl: String? = null,
+    val citedRanges: List<CitedRange> = emptyList(),
 )
 
 /** Structured record-level metadata while [Seq.metadata] remains the compatibility map. */
@@ -533,6 +543,12 @@ data class Seq(
             bases = bases.substring(0, at) + insert + bases.substring(at),
             features = moved,
             primers = movedPrimers,
+            recordMetadata = ReferenceCitations.remapRanges(recordMetadata) { range ->
+                listOfNotNull(
+                    ReferenceCitations.rangeOrNull(range.start, minOf(range.end, at)),
+                    ReferenceCitations.rangeOrNull(maxOf(range.start, at) + added, range.end + added),
+                )
+            },
         )
     }
 
@@ -547,6 +563,12 @@ data class Seq(
             bases = bases.substring(0, s) + bases.substring(e),
             features = moved,
             primers = movedPrimers,
+            recordMetadata = ReferenceCitations.remapRanges(recordMetadata) { range ->
+                listOfNotNull(
+                    ReferenceCitations.rangeOrNull(range.start, minOf(range.end, s)),
+                    ReferenceCitations.rangeOrNull(maxOf(range.start, e) - removed, range.end - removed),
+                )
+            },
         )
     }
 
@@ -577,6 +599,14 @@ data class Seq(
             topology = Topology.LINEAR,
             features = kept,
             primers = keptPrimers,
+            recordMetadata = ReferenceCitations.remapRanges(recordMetadata) { range ->
+                listOfNotNull(
+                    ReferenceCitations.rangeOrNull(
+                        maxOf(range.start, start) - start,
+                        minOf(range.end, end) - start
+                    )
+                )
+            },
         )
     }
 
@@ -597,7 +627,14 @@ data class Seq(
             val start = Math.floorMod(p.bindingStart - o, length)
             p.copy(bindingStart = start, bindingEnd = (start + span).coerceAtMost(length))
         }.sortedBy { it.bindingStart }
-        return copy(bases = rotated, features = moved.sortedBy { it.start }, primers = movedPrimers)
+        return copy(
+            bases = rotated, features = moved.sortedBy { it.start }, primers = movedPrimers,
+            recordMetadata = ReferenceCitations.remapRanges(recordMetadata) { range ->
+                listOfNotNull(
+                    ReferenceCitations.rangeOrNull(range.start + length - o, minOf(range.end, o) + length - o),
+                    ReferenceCitations.rangeOrNull(maxOf(range.start, o) - o, range.end - o),
+                )
+            })
     }
 
     /** Reverse complement; features are mirrored and their strands flipped. */
@@ -612,7 +649,7 @@ data class Seq(
                     end = length - segment.start,
                     strand = segment.strand.flipped(),
                 )
-            }.sortedBy { it.start }
+            }.asReversed()
             f.copy(
                 start = length - f.end,
                 end = length - f.start,
@@ -628,7 +665,11 @@ data class Seq(
                 strand = p.strand.flipped(),
             )
         }.sortedBy { it.bindingStart }
-        return copy(name = newName, bases = rc, features = mirrored, primers = mirroredPrimers)
+        return copy(
+            name = newName, bases = rc, features = mirrored, primers = mirroredPrimers,
+            recordMetadata = ReferenceCitations.remapRanges(recordMetadata) { range ->
+                listOf(CitedRange(length - range.end, length - range.start))
+            })
     }
 
     /** Plain complement, without reversing. */
@@ -639,7 +680,14 @@ data class Seq(
     /** Joins another sequence onto the 3' end; both must be linear. */
     operator fun plus(other: Seq): Seq {
         require(!isCircular && !other.isCircular) { "Cannot concatenate circular sequences" }
-        val shifted = other.features.map { it.copy(start = it.start + length, end = it.end + length, locationMetadata = null) }
+        val shifted = other.features.map { feature ->
+            feature.copy(
+                start = feature.start + length,
+                end = feature.end + length,
+                segments = feature.segments.map { it.copy(start = it.start + length, end = it.end + length) },
+                locationMetadata = null,
+            )
+        }
         val shiftedPrimers = other.primers.map {
             it.copy(bindingStart = it.bindingStart + length, bindingEnd = it.bindingEnd + length)
         }
@@ -734,11 +782,11 @@ data class Seq(
                 s >= 0 -> listOf(segment.copy(start = s, end = e))
                 e <= 0 -> listOf(segment.copy(start = s + length, end = e + length))
                 else -> listOf(
-                    segment.copy(start = 0, end = e),
                     segment.copy(start = s + length, end = length),
+                    segment.copy(start = 0, end = e),
                 )
             }
-        }.sortedBy { it.start }
+        }
         if (spans.isEmpty()) return emptyList()
         val base = f.copy(
             start = spans.minOf { it.start },
@@ -746,7 +794,7 @@ data class Seq(
             segments = if (f.segments.isEmpty() && spans.size == 1) emptyList() else spans,
             locationMetadata = null,
         )
-        if (spans.size == 1) return listOf(base)
+        if (spans.size == 1 || f.segments.isNotEmpty()) return listOf(base)
         return spans.map { span -> base.copy(start = span.start, end = span.end, segments = emptyList()) }
     }
 

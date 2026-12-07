@@ -3,15 +3,12 @@
 package org.instagene.app.gui.tool.feature
 
 import org.instagene.app.gui.component.ContextMenus
+import org.instagene.app.gui.component.ResponsiveToolbar
 import org.instagene.app.gui.component.TableLabels
 import org.instagene.app.gui.component.installRowContextMenu
 import org.instagene.app.gui.document.SeqDocument
 import org.instagene.app.gui.prefs.*
-import org.instagene.app.gui.tool.sequence.SequenceInteraction
-import org.instagene.app.gui.tool.sequence.SequenceObject
-import org.instagene.app.gui.tool.sequence.SequenceContextAction
-import org.instagene.app.gui.tool.sequence.SequenceContextTarget
-import org.instagene.app.gui.tool.sequence.addSequenceContextActions
+import org.instagene.app.gui.tool.sequence.*
 import org.instagene.core.feature.FeatureDefinition
 import org.instagene.core.feature.FeatureLibrary
 import org.instagene.core.feature.FeatureTranslationResult
@@ -166,7 +163,7 @@ class FeaturesPanel(
 
     private fun buildButtons(): JPanel = JPanel().apply {
         layout = BoxLayout(this, BoxLayout.Y_AXIS)
-        add(JPanel(FlowLayout(FlowLayout.LEFT, 6, 2)).apply {
+        add(ResponsiveToolbar(FlowLayout.LEFT, 6, 2).apply {
             add(addButton.apply { text = "Add from Selection…"; addActionListener { addFeatureDialog() } })
             add(editElementButton.apply { text = "Edit…"; addActionListener { editFeatureElement(modelRow()) } })
             add(JButton("Show in Sequence").apply { addActionListener { revealSelectedFeature() } })
@@ -181,7 +178,7 @@ class FeaturesPanel(
                 }.show(this, 0, height) }
             })
         })
-        add(JPanel(FlowLayout(FlowLayout.LEFT, 6, 2)).apply {
+        add(ResponsiveToolbar(FlowLayout.LEFT, 6, 2).apply {
             add(JLabel("Find feature")); add(searchField); add(JLabel("Type")); add(typeFilter)
         })
         searchField.document.addDocumentListener(object : javax.swing.event.DocumentListener {
@@ -208,6 +205,9 @@ class FeaturesPanel(
      * same position so a feature being deleted hands selection to the next row. */
     fun refresh() {
         val previous = retainedFeature
+        val selectedFeatures = featureTable.selectedRows
+            .map(featureTable::convertRowIndexToModel)
+            .mapNotNull { doc.seq.features.getOrNull(it) }
         featureTable.selectionModel.removeListSelectionListener(rowSelectionListener)
         try {
             featuresModel.fireTableDataChanged()
@@ -218,7 +218,17 @@ class FeaturesPanel(
             filterRows()
             val model = (previous?.let { doc.seq.features.indexOf(it) } ?: -1).takeIf { it >= 0 } ?: retainedRow.coerceAtMost(doc.seq.features.lastIndex)
             val view = if (model >= 0) featureTable.convertRowIndexToView(model) else -1
-            if (view >= 0) featureTable.setRowSelectionInterval(view, view) else featureTable.clearSelection()
+            featureTable.clearSelection()
+            val restored = selectedFeatures.mapNotNull { feature ->
+                doc.seq.features.indexOf(feature).takeIf { it >= 0 }
+                    ?.let(featureTable::convertRowIndexToView)
+                    ?.takeIf { it >= 0 }
+            }
+            if (restored.isNotEmpty()) {
+                restored.forEach { featureTable.addRowSelectionInterval(it, it) }
+            } else if (view >= 0) {
+                featureTable.setRowSelectionInterval(view, view)
+            }
         } finally {
             featureTable.selectionModel.addListSelectionListener(rowSelectionListener)
         }
@@ -241,7 +251,7 @@ class FeaturesPanel(
         addButton.isEnabled = doc.hasSelection && doc.selectionEnd > doc.selectionStart
         manualAddButton.isEnabled = doc.seq.length > 0
         autoAnnotateButton.isEnabled = doc.seq.kind != SeqKind.PROTEIN && doc.seq.length > 0 && autoAnnotationWorker == null
-        deleteButton.isEnabled = modelRow() in doc.seq.features.indices
+        deleteButton.isEnabled = selectedFeatureRows().isNotEmpty()
         editElementButton.isEnabled = deleteButton.isEnabled
         saveFeatureButton.isEnabled = savableFeature(modelRow()) != null
         validateFrameButton.isEnabled = deleteButton.isEnabled && doc.seq.kind != SeqKind.PROTEIN
@@ -413,6 +423,25 @@ ${it.notes}"""
 
     /** Exposed for tests: the currently selected feature row, -1 when none. */
     fun selectedFeatureRow(): Int = modelRow()
+
+    /** Returns all selected feature rows in model coordinates. */
+    fun selectedFeatureRows(): Set<Int> = featureTable.selectedRows
+        .map(featureTable::convertRowIndexToModel)
+        .filter { it in doc.seq.features.indices }
+        .toSet()
+
+    /** Selects multiple feature rows in model coordinates and keeps the first visible. */
+    fun selectFeatureRows(rows: Set<Int>) {
+        val views = rows.mapNotNull { row ->
+            row.takeIf { it in doc.seq.features.indices }
+                ?.let(featureTable::convertRowIndexToView)
+                ?.takeIf { it >= 0 }
+        }
+        featureTable.clearSelection()
+        views.forEach { featureTable.addRowSelectionInterval(it, it) }
+        views.firstOrNull()?.let { featureTable.scrollRectToVisible(featureTable.getCellRect(it, 0, true)) }
+        refreshSelectionState()
+    }
 
     /** Exposed for tests: selects the row at [row] as a mouse click would. */
     fun selectFeatureRow(row: Int) {

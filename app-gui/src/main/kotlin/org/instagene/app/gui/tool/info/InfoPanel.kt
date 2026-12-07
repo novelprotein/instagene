@@ -11,11 +11,7 @@ import org.instagene.core.enzyme.HostStrainSuggestionInput
 import org.instagene.core.integration.NcbiClient
 import org.instagene.core.sequence.*
 import java.awt.*
-import java.awt.event.ActionListener
-import java.awt.event.ComponentAdapter
-import java.awt.event.ComponentEvent
-import java.awt.event.FocusAdapter
-import java.awt.event.FocusEvent
+import java.awt.event.*
 import java.net.URI
 import java.time.Instant
 import java.time.ZoneId
@@ -197,6 +193,17 @@ class InfoPanel(
     internal fun citeFeatures(document: SeqDocument, rows: Set<Int>, create: Boolean) =
         references.citeSelectedFeatures(document, rows, create)
 
+    internal fun citeRange(document: SeqDocument, start: Int, end: Int, create: Boolean) =
+        references.citeSelectedRange(document, start, end, create)
+
+    fun configureReferenceNavigation(
+        onSelectCitedFeatures: (Set<Int>) -> Unit,
+        onRevealCitedFeature: (Int, Int) -> Unit,
+    ) {
+        references.onSelectCitedFeatures = onSelectCitedFeatures
+        references.onRevealCitedFeature = onRevealCitedFeature
+    }
+
     init {
         border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
         nucleicAcidCategoryCombo.model = SequenceClassComboBoxModel(SequenceClassCatalog.dropdownItems.toTypedArray())
@@ -377,7 +384,7 @@ class InfoPanel(
         })
     }
 
-    private fun buildStatisticsColumn(): JPanel = infoColumn(references, statisticsPanel())
+    private fun buildStatisticsColumn(): JPanel = infoColumn(statisticsPanel(), references)
 
     private fun infoColumn(vararg sections: JPanel): JPanel = object : JPanel(GridBagLayout()), Scrollable {
         override fun getPreferredScrollableViewportSize(): Dimension = preferredSize

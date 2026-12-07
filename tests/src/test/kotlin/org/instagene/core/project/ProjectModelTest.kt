@@ -11,6 +11,90 @@ import kotlin.test.*
  */
 class ProjectModelTest {
 
+    @Test
+    fun projectSearchStopsAtTheDesktopLimitAndCanCancelMidScan() {
+        val root = Files.createTempDirectory("instagene-search-limit").toFile()
+        try {
+            root.resolve("repeated.fa").writeText(">repeat\n" + "A".repeat(1_500))
+            val fields = setOf(ProjectSearchField.SEQUENCE)
+            assertEquals(1_000, ProjectSearch.search(root, "A", fields, limit = 1_000).size)
+            var checkpoints = 0
+            assertFailsWith<java.util.concurrent.CancellationException> {
+                ProjectSearch.search(root, "A", fields, cancellationRequested = { ++checkpoints > 50 })
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun searchFindsAlignmentRowsAndGelBandSizes() {
+        val root = Files.createTempDirectory("instagene-search-artifacts").toFile()
+        try {
+            root.resolve("reads.afa").writeText(">marker\nAC-G\n>second\nACTG\n")
+            val layout = org.instagene.core.analysis.GelLayoutFile(
+                agarosePercent = 1.0,
+                runMinutes = 30, voltage = 100, buffer = org.instagene.core.analysis.GelBuffer.TAE,
+                lanes = listOf(
+                    org.instagene.core.analysis.GelLayoutFile.Lane(
+                        "Sample",
+                        listOf(org.instagene.core.analysis.GelLayoutFile.Band(250, 1.0, 0.3))
+                    )
+                )
+            )
+            root.resolve("sample.instagenegel.json").writeText(layout.encode())
+            assertEquals(
+                "marker",
+                ProjectSearch.search(root, "marker", setOf(ProjectSearchField.ALIGNMENT)).single().summary
+            )
+            assertTrue(
+                ProjectSearch.search(root, "250", setOf(ProjectSearchField.GEL)).single().summary.contains("250 bp")
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun groupedSearchKeepsQualifierAndHistoryHitsWhenSequenceResultsAreFull() {
+        val root = Files.createTempDirectory("instagene-grouped-search").toFile()
+        try {
+            val project = SeqProject.create(root).apply { save() }
+            val file = root.resolve("record.gb")
+            val feature = org.instagene.core.sequence.Feature(
+                "Marker", start = 0, end = 2,
+                qualifiers = mapOf("product" to listOf("AA"))
+            )
+            val seq = org.instagene.core.sequence.Seq("record", "AAAAAA", features = listOf(feature))
+            file.writeText(org.instagene.core.io.GenBank.write(seq))
+            project.saveHistory(EditHistory(entries = listOf(EditEntry(0, EditKind.EDIT, "record.gb", "AA edit"))))
+            val groups = ProjectSearch.searchGrouped(root, "AA", 2)
+            assertEquals(2, groups[ProjectSearchField.SEQUENCE]?.size)
+            assertEquals(1, groups[ProjectSearchField.FEATURE]?.size)
+            assertEquals(file.canonicalFile, groups[ProjectSearchField.HISTORY]?.single()?.file?.canonicalFile)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun projectSearchFindsOverlappingMatchesAcrossRecords() {
+        val root = Files.createTempDirectory("instagene-search").toFile()
+        try {
+            root.resolve("multi.fa").writeText(">first\nAAAA\n>second\nCAAA\n")
+            val hits = ProjectSearch.search(root, "AA", setOf(ProjectSearchField.SEQUENCE))
+            assertEquals(listOf(0, 0, 0, 1, 1), hits.map { it.recordIndex })
+            assertEquals(listOf(0, 1, 2, 1, 2), hits.map { it.position })
+            assertEquals(listOf(2, 3, 4, 3, 4), hits.map { it.endExclusive })
+            assertEquals(hits.take(2), ProjectSearch.search(root, "AA", setOf(ProjectSearchField.SEQUENCE), limit = 2))
+            assertFailsWith<java.util.concurrent.CancellationException> {
+                ProjectSearch.search(root, "AA", cancellationRequested = { true })
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun tempRoot(): File {
         val dir = File.createTempFile("instagene-project", "").let {
             it.delete()

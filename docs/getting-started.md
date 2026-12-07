@@ -111,9 +111,9 @@ files supplied by the researcher.
 
 For a proprietary or legacy sequence file, configure an external converter if
 one is available. A converter must emit FASTA, GenBank, EMBL, or GFF3; it is
-not included with the application. Direct SnapGene `.dna` import is deferred
-pending legal and format review. Export the record as GenBank and open that
-file instead.
+not included with the application. The desktop app can import SnapGene
+`.dna` files with a limited, read-only reader. Review the import notices
+or use SnapGene's GenBank export if you need a migration fallback.
 
 The [format matrix](formats.md) lists the exact built-in, converter-backed, and
 deferred families. The [migration guide](migration.md) gives a safe review

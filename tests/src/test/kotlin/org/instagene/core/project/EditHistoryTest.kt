@@ -1,5 +1,6 @@
 ﻿package org.instagene.core.project
 
+import org.instagene.core.sequence.Seq
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -10,6 +11,20 @@ import kotlin.test.assertTrue
  * history file is missing or corrupt.
  */
 class EditHistoryTest {
+
+    @Test
+    fun handoffRoundTripsAvailableCheckpointsWithPerDocumentParents() {
+        val entries = listOf(
+            EditEntry(1, EditKind.EDIT, "one.gb", snapshotSeq = Seq(bases = "ACGT")),
+            EditEntry(2, EditKind.EDIT, "two.txt", snapshotText = "notes"),
+            EditEntry(3, EditKind.SAVE, "one.gb"),
+            EditEntry(4, EditKind.EDIT, "one.gb", snapshotSeq = Seq(bases = "ACGTT")),
+        )
+        val handoff = HistoryHandoff.fromEntries(entries)
+        assertEquals(listOf(null, null, 0), handoff.checkpoints.map { it.parentId })
+        assertEquals(listOf(entries[0], entries[1], entries[3]), handoff.checkpoints.map { it.entry })
+        assertEquals(handoff, HistoryHandoff.decode(handoff.encode()))
+    }
 
     private fun tempRoot(): File {
         val dir = File.createTempFile("instagene-history", "").let {

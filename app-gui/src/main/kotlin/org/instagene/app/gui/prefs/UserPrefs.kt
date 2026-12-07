@@ -62,6 +62,7 @@ data class SavedItem(
     val description: String = "",
     val sequenceKind: SeqKind = SeqKind.DNA,
     val feature: SavedFeatureMetadata? = null,
+    val labels: List<String> = emptyList(),
 ) {
     val length: Int get() = bases.length
 }

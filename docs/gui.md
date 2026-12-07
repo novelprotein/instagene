@@ -79,14 +79,20 @@ Imported record comments and citations are kept as source fields; application
 provenance is stored separately under namespaced `IG_*` metadata.
 Scientific references can retain PubMed/NCBI identifiers or source links;
 **Resolve NCBI** fills in citation details without discarding the raw link.
+Statistics appear before References so the most useful sequence summary is
+visible first. Reference actions are grouped by editing, linking, and lookup; **Select in Features** selects every
+feature linked by a citation qualifier or
+cited coordinate range, while **Reveal in Sequence** opens the first linked
+feature.
 Original author and reference fields are preserved for bundled source records;
 new or imported records are not assigned an author without provenance. Unknown
 Dam, Dcm, or CpG state is shown explicitly and leaves potential
 restriction sites visible with an uncertainty note. The right column also
 shows base composition, GC/Tm/molecular weight, skews, ambiguity, homopolymer,
 complexity, entropy, diversity, di-/trinucleotide counts, and annotation counts.
-Use **Copy** and **Apply** beside CD-SEGUID to copy or persist the identity,
-then save the document when edits should be retained.
+Use **Copy** beside CD-SEGUID to copy the current identity; metadata edits are
+committed automatically when their fields lose focus or when the document is
+saved.
 
 Archive/submission choices include EST, PAT, STS, GSS, HTG, HTC, ENV, WGS,
 TSA, TLS, TPA, and CON. `Contig or assembly record (CON)` describes an
@@ -100,7 +106,8 @@ for the source terminology.
 ![Map tab showing a circular annotated plasmid](screenshots/map.png)
 
 Map displays circular or linear sequence features overlay in sections over the sequence.
-For circular plasmids, use the controls to show feature labels, choose whether
+The map follows the sequence topology; change topology in the sequence properties,
+not in the map. For circular plasmids, use the controls to show feature labels, choose whether
 all or only visible annotations receive labels, and show restriction sites.
 Labels fall back from the feature name to `label`, `gene`, and feature type
 qualifiers when a name is not present. Select a feature or map region and the
@@ -114,6 +121,15 @@ viewport edges to keep callouts attached and readable without changing sequence
 coordinates or export dimensions.
 
 ### Sequence
+
+Use the single **Split View** toggle beside the Arrangement selector in the
+split-workspace header, or the checkable **View → Split View** command, to work
+with the map and sequence together. Split View is a workspace toggle rather
+than a separate tab. Choose **Side by side** or **Stacked** and drag the divider
+to allocate space. Sequence selections can be cited directly from the context
+menu, either with an existing reference or a newly entered one.
+Use **Rotation** on a circular map to rotate its on-screen view while keeping
+the sequence origin and coordinates.
 
 ![Sequence tab showing colored bases and feature tracks](screenshots/seq.png)
 
@@ -155,6 +171,19 @@ insertions, deletions, and uncovered reference bases. Unreadable files are
 summarized without discarding valid reads; export the completed verification as
 Markdown or JSON.
 
+Use **Chromatogram** to inspect the signal and base calls of a single trace.
+Use **Center on call** to move through the signal plot. **Print trace**
+prints the current plot, including to an operating-system PDF printer. **Correct call** overlays a substitution. Undo it
+with **Undo correction**,
+or save and reopen the correction file alongside the original trace.
+Use **Sanger Alignment** to verify reads against a reference document.
+Use **Sanger Contigs** to assemble local trace or FASTA reads with optional
+CAP3 on your PATH and open a contig as a separate document.
+Use **Alignment** for pairwise and multiple sequence alignments and to export
+FASTA, Clustal, Stockholm, PHYLIP, SVG, or PNG. For an optional external
+aligner, configure its executable in Preferences or select the built-in
+algorithm.
+
 The **NCBI / BLAST** workspace makes remote actions explicit. Its **Result
 cache** control starts at **Network only** and does not write responses until a
 researcher selects a cache mode. The other choices reuse a local,
@@ -163,6 +192,15 @@ or work cache-only. When a GenBank record is opened, its Info metadata records
 the request, response SHA-256, retrieval time, and whether the result came from
 the network or cache. BLAST jobs remain live, remote requests and are not
 silently replayed from a response cache.
+
+In **Gel**, use **Save gel** to keep the completed lane and band layout with
+its simulation settings. **Open gel** restores the result and settings.
+Add a lane from the current document, move or remove selected lanes, and
+apply changed gel settings to the layout before saving.
+
+Use **UniProt** to import a protein by accession. The workspace tries
+UniProtKB first and checks UniParc when the accession is missing. The
+imported protein retains the source database and accession.
 
 ### Features
 
@@ -214,6 +252,16 @@ copy it, edit it, delete it, open it as a sequence, or jump to its source
 annotation when a source record is available. The library is user preference-backed,
 so keep project-specific records and reusable lab assets organized intentionally.
 
+Open **Primer Catalog** in Library to label saved primers, find entries by
+label, name, or sequence, and transfer primers between installations. CSV
+and TSV import accept headers with `name` and `sequence` columns. You can
+also import supported primer annotations from a SnapGene `.dna` file. The
+preview lets you select valid rows and identifies invalid and duplicate rows. A catalog export
+also preserves labels, descriptions, molecule kind, and source context.
+Import adds distinct primers to the current library.
+Choose the InstaGene JSON format to exchange the catalog between
+installations. Use **Filter by label** to find primers with an exact label.
+
 ### History
 
 ![History tab showing recorded document and project changes](screenshots/history.png)
@@ -222,6 +270,15 @@ History records opened and closed documents, project operations, edits, and
 important molecule changes. Use it to understand how a record reached its
 current state and to support reproducibility. History is an audit aid, not a
 replacement for version control or a laboratory notebook.
+
+Use **Checkpoints** to browse restorable edits and open one as a new document. **Export history** saves available
+checkpoints and their chronological
+relationships. A generic ELN/LIMS ZIP also includes available checkpoints for
+the active project file. Use **Open history** to browse a shared JSON or ZIP.
+For a new ZIP handoff, **Open shared sequence** loads the included sequence
+into its own tab while the checkpoint browser stays open. Select a
+checkpoint in the history tree to see its parent and snapshot details. **Print history**
+prints the filtered history table.
 
 ## Menus and common actions
 
@@ -238,18 +295,24 @@ replacement for version control or a laboratory notebook.
 
 Edit provides undo, redo, clipboard operations, selection, and sequence edits.
 View provides zoom, panel navigation, the file browser, and theme controls.
+Use **Print Sequence View** to print the current sequence visualization.
 The platform menu shortcut is Ctrl on Windows/Linux and Command on macOS.
 
 ### Project
 
 Projects keep a folder of sequence and supporting files together. The project
 browser can open files in tabs, search project content, manage collections, and
-run supported batch operations. Project manifests and edit history are stored
-inside the project folder; keep them with the project when moving it between
-machines. **Reload Project from Disk** refreshes clean externally changed tabs,
-preserves dirty buffers as local conflicts, keeps missing-file tabs available,
-and can open newly declared supported manifest files. It does not silently
-close work or overwrite an unsaved edit.
+run supported batch operations. Project search groups matches and lets you
+filter by result type, file type, and topology. Searches include sequence
+annotations, project history, alignment rows, and gel lanes or band sizes.
+Double-click a result to open its record and reveal the
+match. **Project → Map Overview** displays several maps from selected files and
+opens the chosen record. Project manifests and edit history travel with the
+project folder. **Reload Project from Disk** refreshes clean tabs, preserves
+dirty buffers as local conflicts, keeps tabs whose source is unavailable, and
+can open newly declared manifest files. Detached records retain their
+selection when the original record can be identified after reordering.
+When the saved record is unavailable or ambiguous, reopen the source to select it.
 
 With a sequence tab active, **Project → ELN / Lab Notebook** copies a Markdown
 summary or exports individual sequence, primer CSV, map SVG, and report

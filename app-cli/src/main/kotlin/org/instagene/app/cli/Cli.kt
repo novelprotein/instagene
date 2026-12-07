@@ -319,9 +319,7 @@ object Cli {
             // --- Codon Optimization ---
             out("--- Codon Optimization ---")
             bench("reverseTranslate(1000 aa)") {
-                val aaBases = seq.bases.take(3000).chunked(3).joinToString("") {
-                    SeqOps.translateBases(it, 0).first().toString()
-                }
+                val aaBases = SeqOps.translateBases(seq.bases.take(3000))
                 CodonDesign.reverseTranslate(Seq(bases = aaBases, name = "protein", kind = SeqKind.PROTEIN))
             }
             bench("optimize(codon usage)") { CodonDesign.optimize(seq) }

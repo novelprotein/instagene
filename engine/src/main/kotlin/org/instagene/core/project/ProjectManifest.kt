@@ -2,6 +2,17 @@ package org.instagene.core.project
 
 import kotlinx.serialization.Serializable
 
+/** Identifies a detached record imported from a project file. */
+@Serializable
+data class ProjectImportedRecord(
+    val path: String,
+    val index: Int,
+    val name: String,
+    val tabIndex: Int,
+    val fingerprint: String? = null,
+    val sourceSha256: String? = null,
+)
+
 /**
  * The per-project editor layout that survives a restart: which tool tab was
  * selected and where the project-tree split sits.
@@ -33,4 +44,6 @@ data class ProjectManifest(
     val openDocs: List<String> = emptyList(),
     val activeDoc: String? = null,
     val layout: ProjectLayout = ProjectLayout(),
+    val importedRecords: List<ProjectImportedRecord> = emptyList(),
+    val activeImportedRecord: ProjectImportedRecord? = null,
 )

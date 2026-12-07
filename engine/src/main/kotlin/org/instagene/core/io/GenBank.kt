@@ -330,7 +330,11 @@ object GenBank {
             val fields = encoded.split('|', limit = 3)
             ProcedureRecord(fields.first(), fields.getOrElse(1) { "" }, timestamp = fields.getOrElse(2) { "0" }.toLongOrNull() ?: 0L)
         }
-        val references = parseReferences(headerFields)
+        val references = parseReferences(headerFields).map { reference ->
+            reference.copy(
+                citedRanges = ReferenceCitations.parseGenBankRanges(reference.reference)
+                    .filter { it.end <= seqBases.length })
+        }
         val recordMetadata = SequenceRecordMetadata(
             headerFields = headerFields.filterNot { it.key == "LOCUS" },
             comments = headerFields.filter { it.key == "COMMENT" }.map { it.value },
@@ -390,6 +394,39 @@ object GenBank {
     // ------------------------------------------------------------------ writing
 
     /** Serializes [seq] as a GenBank flat file, with its features and topology. */
+    /** Reassembles the segment rows from a fresh flat-file parse as editable annotations. */
+    fun joinParsedAnnotations(seq: Seq): Seq {
+        val groups = IdentityHashMap<FeatureLocationNode, MutableList<Feature>>()
+        for (feature in seq.features) {
+            val location = feature.locationMetadata ?: continue
+            val node = location.node ?: continue
+            if (location.segmentCount > 1 && feature.segments.isEmpty()) {
+                groups.getOrPut(node) { mutableListOf() }.add(feature)
+            }
+        }
+        val merged = IdentityHashMap<FeatureLocationNode, Feature>()
+        for ((node, group) in groups) {
+            val segments = GenBankLocations.flatten(node)
+            val ordered = group.sortedBy { it.locationMetadata?.segmentIndex }
+            if (ordered.size != segments.size || ordered.withIndex().any { (index, feature) ->
+                    val segment = segments[index]
+                    feature.locationMetadata?.segmentIndex != index ||
+                            feature.start != segment.start || feature.end != segment.end
+                }) continue
+            merged[node] = ordered.first().copy(
+                start = segments.minOf { it.start },
+                end = segments.maxOf { it.end },
+                segments = segments,
+            )
+        }
+        if (merged.isEmpty()) return seq
+        return seq.copy(features = seq.features.mapNotNull { feature ->
+            val metadata = feature.locationMetadata
+            val replacement = metadata?.node?.let(merged::get)
+            if (replacement == null) feature else replacement.takeIf { metadata.segmentIndex == 0 }
+        }.sortedBy { it.start })
+    }
+
     fun write(seq: Seq): String = buildString {
         val molecule = if (seq.kind == SeqKind.PROTEIN) "" else seq.kind.name
         val unit = if (seq.kind == SeqKind.PROTEIN) "aa" else "bp"
@@ -463,7 +500,7 @@ object GenBank {
         seq.recordMetadata.comments.ifEmpty { seq.metadata["COMMENT"]?.let(::listOf).orEmpty() }
             .forEach { appendHeaderField("COMMENT", it) }
         seq.recordMetadata.references.forEach { reference ->
-            appendHeaderField("REFERENCE", reference.reference)
+            appendHeaderField("REFERENCE", ReferenceCitations.genBankHeader(reference, seq.kind))
             if (reference.authors.isNotBlank()) appendHeaderField("AUTHORS", reference.authors)
             if (reference.title.isNotBlank()) appendHeaderField("TITLE", reference.title)
             if (reference.journal.isNotBlank()) appendHeaderField("JOURNAL", reference.journal)
@@ -496,7 +533,8 @@ object GenBank {
                     continue
                 }
             }
-            appendFeature(feature, null)
+            val structured = compound?.node?.takeIf { feature.segments == GenBankLocations.flatten(it) }
+            appendFeature(feature, structured?.let(GenBankLocations::format))
         }
         for ((name, bases, bindingStart, bindingEnd, strand, extension, description) in seq.primers.sortedBy { it.bindingStart }) {
             val range = "${bindingStart + 1}..$bindingEnd"

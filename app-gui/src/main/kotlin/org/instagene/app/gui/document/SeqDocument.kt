@@ -17,6 +17,29 @@ import java.io.File
  * selection, the enzymes currently mapped, an undo history and a dirty flag.
  */
 class SeqDocument(initial: Seq, file: File? = null) : Doc {
+    internal var protectedImportSource: File? = null
+    internal var importedRecordIndex: Int = 0
+    internal var importedRecordName: String = initial.name
+    internal var importedRecordFingerprint: String? = null
+    internal var importedSourceSha256: String? = null
+
+    internal fun rememberImportedRecord(sequence: Seq, index: Int) {
+        importedRecordIndex = index
+        importedRecordName = sequence.name
+        importedRecordFingerprint = SequenceIdentity.recordFingerprint(sequence)
+        importedSourceSha256 = sequence.metadata["SOURCE_SHA256"]
+    }
+
+    internal fun protectsSaveDestination(destination: File): Boolean {
+        val source = protectedImportSource ?: return false
+        return runCatching { source.canonicalFile == destination.canonicalFile }.getOrDefault(false) ||
+                runCatching {
+                    java.nio.file.Files.isSameFile(
+                        source.toPath(),
+                        destination.toPath()
+                    )
+                }.getOrDefault(false)
+    }
 
     /** Receives a callback with the change [Reason] whenever the document changes. */
     fun interface Listener {

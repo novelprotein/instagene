@@ -8,30 +8,31 @@ Keep an original copy and review a converted record before using it.
 
 ## Built-in sequence and alignment formats
 
-| Family | Typical extensions | Read | Write | Practical guidance |
-|---|---|---:|---:|---|
-| FASTA / bare sequence | `.fa`, `.fasta`, `.fna`, `.fas`, `.seq`, `.txt` | Yes | Yes | Sequence-focused interchange. It does not retain the editable feature table, circular topology, primers, procedure history, record metadata, or molecule chemistry. |
-| GenBank / DDBJ / ApE | `.gb`, `.gbk`, `.genbank`, `.ape` | Yes | Yes | Preferred working format for annotated, circular, metadata-rich, or methylation-aware records. InstaGene fields use namespaced `IG_` headers so author, sequence class, host, origin, dates, references, and chemistry survive a round trip. The sequence-class UI label is persisted compatibly as `IG_NACAT`. |
-| GFF3 | `.gff`, `.gff3` | Yes | Yes | Annotation-centric exchange; check the associated sequence and attribute mapping after exchange. |
-| EMBL / ENA | `.embl`, `.ena` | Yes | Yes | Flat-file interchange. InstaGene metadata and chemistry use namespaced `CC   IG_*=` comments; review complex qualifiers after a cross-tool round trip. |
-| Swiss-Prot | `.swiss`, `.sprot`, `.dat` | Yes | Yes | Protein-oriented flat-file records. |
-| FASTA alignment | `.afa`, `.msa` | Yes | Yes | Multiple aligned rows; use `readAll`/the Alignment tool when every row is needed. |
-| Clustal alignment | `.aln`, `.clustal` | Yes | Yes | Multiple aligned rows and alignment export. |
-| Stockholm alignment | `.sto`, `.stockholm` | Yes | Yes | Multiple aligned rows and alignment export. |
-| PHYLIP alignment | `.phy`, `.phylip`, `.ph` | Yes | Yes | Sequential PHYLIP alignment input/output. |
-| ABI/AB1 chromatogram | `.ab1`, `.abi` | Yes | No | Imported as trace calls, quality data, and channels for chromatogram/Sanger workflows. It is not a sequence-file export target. |
-| SCF chromatogram | `.scf` | Yes | No | Imported for chromatogram/Sanger workflows; not exported by InstaGene. |
+| Family                | Typical extensions                              |           Read | Write | Practical guidance                                                                                                                                                                                                                                                                                              |
+|-----------------------|-------------------------------------------------|---------------:|------:|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| FASTA / bare sequence | `.fa`, `.fasta`, `.fna`, `.fas`, `.seq`, `.txt` |            Yes |   Yes | Sequence-focused interchange. It does not retain the editable feature table, circular topology, primers, procedure history, record metadata, or molecule chemistry.                                                                                                                                             |
+| GenBank / DDBJ / ApE  | `.gb`, `.gbk`, `.genbank`, `.ape`               |            Yes |   Yes | Preferred working format for annotated, circular, metadata-rich, or methylation-aware records. InstaGene fields use namespaced `IG_` headers so author, sequence class, host, origin, dates, references, and chemistry survive a round trip. The sequence-class UI label is persisted compatibly as `IG_NACAT`. |
+| GFF3                  | `.gff`, `.gff3`                                 |            Yes |   Yes | Annotation-centric exchange; check the associated sequence and attribute mapping after exchange.                                                                                                                                                                                                                |
+| EMBL / ENA            | `.embl`, `.ena`                                 |            Yes |   Yes | Flat-file interchange. InstaGene metadata and chemistry use namespaced `CC   IG_*=` comments; review complex qualifiers after a cross-tool round trip.                                                                                                                                                          |
+| Swiss-Prot            | `.swiss`, `.sprot`, `.dat`                      |            Yes |   Yes | Protein-oriented flat-file records.                                                                                                                                                                                                                                                                             |
+| FASTA alignment       | `.afa`, `.msa`                                  |            Yes |   Yes | Multiple aligned rows; use `readAll`/the Alignment tool when every row is needed.                                                                                                                                                                                                                               |
+| Clustal alignment     | `.aln`, `.clustal`                              |            Yes |   Yes | Multiple aligned rows and alignment export.                                                                                                                                                                                                                                                                     |
+| Stockholm alignment   | `.sto`, `.stockholm`                            |            Yes |   Yes | Multiple aligned rows and alignment export.                                                                                                                                                                                                                                                                     |
+| PHYLIP alignment      | `.phy`, `.phylip`, `.ph`                        |            Yes |   Yes | Sequential PHYLIP alignment input/output.                                                                                                                                                                                                                                                                       |
+| ABI/AB1 chromatogram  | `.ab1`, `.abi`                                  |            Yes |    No | Imported as trace calls, quality data, and channels for chromatogram/Sanger workflows. It is not a sequence-file export target.                                                                                                                                                                                 |
+| SCF chromatogram      | `.scf`                                          |            Yes |    No | Imported for chromatogram/Sanger workflows; not exported by InstaGene.                                                                                                                                                                                                                                          |
+| SnapGene DNA          | `.dna`                                          | Desktop import |    No | Imports sequence, topology, supported features and primer sites, and descriptive notes. Save the imported record separately as GenBank.                                                                                                                                                                         |
 
 ## Interoperability contract
 
 The supported import/export paths follow a three-level contract so research
 workflows can distinguish safe exchange from lossy conversion:
 
-| Contract level | Meaning | Typical examples | Handling expectation |
-|---|---|---|---|
-| Native fidelity | The format is parsed and written by InstaGene with explicit retention of sequence, features, topology, and provenance where the format is capable of representing them. | GenBank/ApE, GFF3, EMBL, Swiss-Prot, alignment families | Preferred working format for major desktop or scripting workflows. |
-| Best-effort loss-aware | The format captures the core sequence but may lose some editable or display metadata. | FASTA, text-export variants | Acceptable for exchange or transcript-style use, but warnings should be surfaced before use in a critical workflow. |
-| Converter-only / deferred | The format is not natively supported by InstaGene and must be exported through a reviewed converter or a documented import route. | SnapGene `.dna`, some vendor-specific or legacy formats | Treat as a migration path, not as native compatibility. |
+| Contract level            | Meaning                                                                                                                                                                 | Typical examples                                        | Handling expectation                                                                                                |
+|---------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
+| Native fidelity           | The format is parsed and written by InstaGene with explicit retention of sequence, features, topology, and provenance where the format is capable of representing them. | GenBank/ApE, GFF3, EMBL, Swiss-Prot, alignment families | Preferred working format for major desktop or scripting workflows.                                                  |
+| Best-effort loss-aware    | The format captures the core sequence but may lose some editable or display metadata.                                                                                   | FASTA, text-export variants                             | Acceptable for exchange or transcript-style use, but warnings should be surfaced before use in a critical workflow. |
+| Converter-only / deferred | The format is not natively supported by InstaGene and must be exported through a reviewed converter or a documented import route.                                       | Some vendor-specific or legacy formats                  | Treat as a migration path, not as native compatibility.                                                             |
 
 The practical rule is simple:
 
@@ -48,9 +49,12 @@ annotation state, topology, record metadata, or molecule chemistry, the UI
 should make that loss explicit instead of silently accepting it. The desktop
 save flow warns before exporting a metadata-rich record to FASTA or GFF3.
 
-`SeqIO.read(file)` returns the first record of a multi-record sequence or
-alignment file. Use `SeqIO.readAll(file)` or the alignment tools when all rows
-are required.
+`SeqIO.read(file)` returns the first record. Use `SeqIO.readAll(file)` to
+read every record. In the desktop app, opening a multi-record sequence file
+offers **Open Selected**, **Open All**, and **Convert Selected**. Conversion
+previews the GenBank destination paths and checks for collisions. Each opened record stays in its
+own tab with its source recorded in metadata. Use **Save As** to save that
+record separately. Explicit alignment files open in the alignment viewer.
 
 ## Desktop routing and file associations
 
@@ -78,12 +82,13 @@ GenBank, EMBL, or GFF3 to `{out}` or standard output. The converter is a
 separate dependency: inspect its license, version, command line, and output
 before treating the converted record as equivalent to the source.
 
-## Deliberately deferred direct formats
+## SnapGene DNA import
 
-SnapGene `.dna` is not a built-in or converter-listed direct import target.
-Until its format and legal terms have been reviewed, use SnapGene’s own export
-to GenBank and open the resulting `.gb`/`.gbk` file. This documented conversion
-path is different from claiming native SnapGene compatibility.
+The desktop importer opens supported SnapGene DNA records as detached documents.
+It reports skipped packets, unsupported primer sites, and notes fields that
+could not be represented. For
+unsupported content or a file that fails to import, use SnapGene's own GenBank
+export and verify the migrated annotations.
 
 ## Choosing a working format
 

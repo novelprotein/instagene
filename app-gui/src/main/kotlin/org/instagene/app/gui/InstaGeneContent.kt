@@ -8,12 +8,7 @@ import org.instagene.app.gui.analysis.common.PRIMERS_TOOL
 import org.instagene.app.gui.component.*
 import org.instagene.app.gui.dialog.SettingsDialog
 import org.instagene.app.gui.document.*
-import org.instagene.app.gui.edit.EditHistoryPanel
-import org.instagene.app.gui.edit.EditMenu
-import org.instagene.app.gui.edit.EditRecorder
-import org.instagene.app.gui.edit.SequenceEditActions
-import org.instagene.app.gui.edit.SequenceEditService
-import org.instagene.app.gui.edit.TextEditActions
+import org.instagene.app.gui.edit.*
 import org.instagene.app.gui.file.*
 import org.instagene.app.gui.menu.*
 import org.instagene.app.gui.prefs.Prefs
@@ -29,12 +24,7 @@ import org.instagene.app.gui.tool.library.LibraryPanel
 import org.instagene.app.gui.tool.library.WorkflowLibraryPanel
 import org.instagene.app.gui.tool.map.PlasmidMapPanel
 import org.instagene.app.gui.tool.primer.PrimersPanel
-import org.instagene.app.gui.tool.sequence.SequenceGraphics
-import org.instagene.app.gui.tool.sequence.SequenceContextAction
-import org.instagene.app.gui.tool.sequence.SequenceContextTarget
-import org.instagene.app.gui.tool.sequence.SequenceInteraction
-import org.instagene.app.gui.tool.sequence.SequenceObject
-import org.instagene.app.gui.tool.sequence.SequenceView
+import org.instagene.app.gui.tool.sequence.*
 import org.instagene.app.gui.welcome.WelcomeExample
 import org.instagene.app.gui.welcome.WelcomePanel
 import org.instagene.core.Version
@@ -84,8 +74,13 @@ class InstaGeneContent(
 
     /** Top-level tool panels shared across documents. */
     val toolTabs = JTabbedPane()
-    // Preferences and project layouts both store positions in this original order.
+
+    // Preferences and project layouts store positions in this original order.
     private val savedToolOrder = listOf("Info", "Map", "Sequence", "Features", PRIMERS_TOOL, "Library", "Analysis", "History", DIGEST_TOOL)
+    private val legacySplitViewPosition = 9
+    private var splitViewToggleAction: (() -> Unit)? = null
+    private var splitViewActive = false
+    private var splitViewPreviousWorkspace = "Sequence"
 
     /**
      * The document on the selected tab, when it is a sequence; creates a fresh
@@ -127,6 +122,8 @@ class InstaGeneContent(
     val editorHost = JPanel(CardLayout())
     private val cardTools = "tools"
     private val cardText = "text"
+    private val workspaceHost = JPanel(CardLayout())
+    private val workspaceToolsCard = "tool-tabs"
 
     /** The project file tree and the split that separates it from the editor. */
     val projectSplit: JSplitPane
@@ -165,9 +162,14 @@ class InstaGeneContent(
         addActionListener { showProjectSearch() }
     }
 
+    private var projectSearchWorker: SwingWorker<List<ProjectSearchHit>, Unit>? = null
+
     private val projectSearchButton = JButton("Search").apply {
         toolTipText = "Search all supported sequence files in the current project."
-        addActionListener { showProjectSearch() }
+        addActionListener {
+            val active = projectSearchWorker
+            if (active == null) showProjectSearch() else active.cancel(true)
+        }
     }
 
     /** Keeps the search controls on one responsive row beside the browser toggle. */
@@ -370,11 +372,23 @@ class InstaGeneContent(
         statusBar = StatusBar(initial, sequenceView)
         infoPanel = InfoPanel(initial, { openFile() }, ncbiClient, prefs, statusBar::setMessage)
         featuresPanel.onCiteFeatures = infoPanel::citeFeatures
+        infoPanel.configureReferenceNavigation(
+            onSelectCitedFeatures = { rows ->
+                featuresPanel.selectFeatureRows(rows)
+                openWorkspace("Features")
+            },
+            onRevealCitedFeature = { start, end ->
+                sequenceView.revealRange(start, end)
+                openWorkspace("Sequence")
+            },
+        )
         libraryPanel = LibraryPanel(prefs, initial, sequenceView) { seq ->
             openSequence(seq)
             toolTabs.selectedIndex = toolTabs.indexOfTab("Sequence")
         }
-        editHistoryPanel = EditHistoryPanel(editRecorder)
+        editHistoryPanel = EditHistoryPanel(editRecorder) { entry ->
+            entry.snapshotSeq?.let { openSequence(it) } ?: entry.snapshotText?.let { openText(it) }
+        }
 
         docTabs.tabLayoutPolicy = JTabbedPane.SCROLL_TAB_LAYOUT
         docTabs.addChangeListener { onDocTabSelected() }
@@ -460,6 +474,7 @@ class InstaGeneContent(
 
     /** Releases resources held by shared panels when the containing window closes. */
     fun dispose() {
+        projectSearchWorker?.cancel(true)
         if (disposed) return
         disposed = true
         prefs.removeListener(sequenceGraphicsPreferencesListener)
@@ -490,30 +505,196 @@ class InstaGeneContent(
                 .orEmpty()
             if (query.isNotEmpty()) projectSearchField.text = query
         }
-        if (root == null || query.isEmpty()) return
-        val hits = runCatching { ProjectSearch.search(root, query) }.getOrElse {
-            JOptionPane.showMessageDialog(owner, it.message ?: "Project search failed", "Project Search", JOptionPane.ERROR_MESSAGE)
-            return
+        if (root == null || query.isEmpty() || projectSearchWorker != null) return
+        val searchTerm = query
+        val maxHits = 1_000
+        statusBar.setMessage("Searching project…")
+        projectSearchButton.text = "Cancel"
+        val worker = object : SwingWorker<List<ProjectSearchHit>, Unit>() {
+            override fun doInBackground(): List<ProjectSearchHit> =
+                ProjectSearch.searchGrouped(root, searchTerm, maxHits + 1) { isCancelled }.values.flatten()
+
+            override fun done() {
+                if (projectSearchWorker !== this) return
+                projectSearchWorker = null
+                projectSearchButton.text = "Search"
+                if (root != (project?.root ?: projectTreePanel.projectRoot())) return
+                if (isCancelled) {
+                    statusBar.setMessage("Project search cancelled.")
+                    return
+                }
+                runCatching { get() }.onSuccess { hits ->
+                    val primers = libraryPanel.findCatalogPrimers(searchTerm)
+                    val groups = hits.groupBy { it.field }
+                    val displayed = groups.values.flatMap { it.take(maxHits) }
+                    val shownPrimers = primers.take(maxHits)
+                    val truncated = groups.values.any { it.size > maxHits } || primers.size > maxHits
+                    statusBar.setMessage(
+                        if (truncated) "Showing up to $maxHits hits per group. Narrow your search for more specific results."
+                        else "Project search complete."
+                    )
+                    showProjectSearchResults(root, searchTerm, displayed, shownPrimers, truncated)
+                }.onFailure {
+                    statusBar.setMessage(it.cause?.message ?: it.message ?: "Project search failed.")
+                }
+            }
         }
-        val model = object : DefaultTableModel(arrayOf("File", "Matched", "Result"), 0) {
+        projectSearchWorker = worker
+        worker.execute()
+    }
+
+    private fun showProjectSearchResults(
+        root: File, query: String, hits: List<ProjectSearchHit>,
+        primers: List<IndexedValue<org.instagene.app.gui.prefs.SavedItem>>, truncated: Boolean,
+    ) {
+        val model =
+            object : DefaultTableModel(arrayOf("File", "Record", "Matched", "Result", "File type", "Topology"), 0) {
             override fun isCellEditable(row: Int, column: Int): Boolean = false
         }
-        hits.forEach { model.addRow(arrayOf(root.toPath().relativize(it.file.toPath()).toString(), it.field.name.lowercase(), it.summary)) }
+        hits.forEach { hit ->
+            val type =
+                if (hit.file.name.endsWith(".instagenegel.json", true)) "Gel layout" else hit.file.extension.lowercase()
+                    .ifEmpty { "Other" }
+            model.addRow(
+                arrayOf(
+                    root.toPath().relativize(hit.file.toPath()).toString(), hit.recordName.orEmpty(),
+                    hit.field.name.lowercase(), hit.summary, type, hit.topology?.name?.lowercase().orEmpty()
+                )
+            )
+        }
+        primers.forEach { (_, primer) ->
+            model.addRow(
+                arrayOf(
+                "Primer Catalog", primer.name, "catalog primer",
+                primer.labels.joinToString(", ").ifBlank { primer.description }, "Catalog", ""
+            )
+            )
+        }
         val table = JTable(model).apply {
             setSelectionMode(ListSelectionModel.SINGLE_SELECTION)
-            toolTipText = "Double-click a result to open its sequence file."
+            toolTipText = "Double-click a result to open its record and reveal the match."
             addMouseListener(object : MouseAdapter() {
                 override fun mouseClicked(e: MouseEvent) {
-                    if (e.clickCount == 2) hits.getOrNull(selectedRow)?.let { openFileInTab(it.file) }
+                    if (e.clickCount != 2) return
+                    val viewRow = rowAtPoint(e.point)
+                    if (viewRow < 0) return
+                    val row = convertRowIndexToModel(viewRow)
+                    if (row in hits.indices) openProjectSearchHit(hits[row], query, root)
+                    else primers.getOrNull(row - hits.size)?.let {
+                        openWorkspace("Library")
+                        libraryPanel.revealCatalogPrimer(it)
+                    }
                 }
             })
         }
+        val sorter = javax.swing.table.TableRowSorter(model)
+        table.rowSorter = sorter
+        val filters =
+            listOf(2 to "All result types", 4 to "All file types", 5 to "All topologies").map { (column, label) ->
+                val values = (0 until model.rowCount).map { model.getValueAt(it, column).toString() }
+                    .filter(String::isNotBlank).distinct().sorted()
+                column to JComboBox((listOf(label) + values).toTypedArray())
+            }
+        filters.forEach { (_, filter) ->
+            filter.addActionListener {
+                val active = filters.mapNotNull { (column, control) ->
+                    control.selectedItem?.toString()?.takeIf { control.selectedIndex > 0 }?.let { value ->
+                        RowFilter.regexFilter<DefaultTableModel, Int>(
+                            "^" + java.util.regex.Pattern.quote(value) + "$",
+                            column
+                        )
+                    }
+                }
+                sorter.rowFilter = if (active.isEmpty()) null else RowFilter.andFilter(active)
+            }
+        }
         JOptionPane.showMessageDialog(
             owner,
-            JScrollPane(table).apply { preferredSize = Dimension(720, 320) },
-            "Project Search — ${hits.size} result(s)",
+            JPanel(BorderLayout(0, 6)).apply {
+                add(JPanel(BorderLayout(4, 4)).apply {
+                    add(JPanel(FlowLayout(FlowLayout.LEADING)).apply {
+                        filters.forEach { (_, filter) -> add(filter) }
+                    }, BorderLayout.NORTH)
+                    if (truncated) add(JLabel("Showing up to 1,000 matches per type."), BorderLayout.SOUTH)
+                }, BorderLayout.NORTH)
+                add(JScrollPane(table).apply { preferredSize = Dimension(720, 320) }, BorderLayout.CENTER)
+            },
+            "Project Search — ${hits.size + primers.size} result(s)",
             JOptionPane.INFORMATION_MESSAGE,
         )
+    }
+
+    private fun openProjectSearchHit(hit: ProjectSearchHit, query: String, root: File, workspace: String? = null) {
+        val index = hit.recordIndex
+        if (index == null) {
+            openFileInTab(hit.file)
+            if (hit.field == ProjectSearchField.HISTORY) openWorkspace("History")
+            return
+        }
+        object : SwingWorker<OpenedFile, Unit>() {
+            override fun doInBackground(): OpenedFile = FileOpenService.load(hit.file)
+
+            override fun done() {
+                if (root != (project?.root ?: projectTreePanel.projectRoot())) return
+                runCatching {
+                    val opened = get()
+                    val match = hit.recordName?.let {
+                        FileOpenService.locateRecord(opened, index, it, hit.recordDigest, hit.sourceSha256)
+                    }
+                    val seq =
+                        requireNotNull(match?.value) { "The record changed or is ambiguous. Reopen the file to select a record." }
+                    val existing = if (opened is OpenedFile.Sequence) hub.documentFor(hit.file) as? SeqDocument
+                    else hub.openDocuments.filterIsInstance<SeqDocument>().firstOrNull { document ->
+                        document.protectedImportSource == hit.file && document.importedRecordIndex == match.index &&
+                                document.importedSourceSha256 == seq.metadata["SOURCE_SHA256"]
+                    }
+                    val current = existing?.seq ?: seq
+                    require(current.name == hit.recordName) { "The open record changed. Search again after saving it." }
+                    val start = hit.position
+                    val end = hit.endExclusive
+                    if (start != null && end != null) {
+                        val matchingContent = when (hit.field) {
+                            ProjectSearchField.SEQUENCE -> current.bases.regionMatches(
+                                start,
+                                query,
+                                0,
+                                query.length,
+                                ignoreCase = true
+                            )
+
+                            ProjectSearchField.FEATURE -> current.features.any {
+                                it.name == hit.summary.substringBeforeLast(" (") &&
+                                        ((it.start == start && it.end == end) ||
+                                                it.locationSegments.any { segment -> segment.start == start && segment.end == end })
+                            }
+
+                            ProjectSearchField.PRIMER -> current.primers.any {
+                                it.bindingStart == start && it.bindingEnd == end &&
+                                        "${it.name} (${it.bindingStart + 1}..${it.bindingEnd})" == hit.summary
+                            }
+
+                            else -> true
+                        }
+                        require(
+                            start >= 0 && end in start..current.length &&
+                                    matchingContent
+                        ) {
+                            "The match changed. Search again to locate it."
+                        }
+                    }
+                    val document = existing ?: if (opened is OpenedFile.Sequence) openSequence(seq, hit.file)
+                    else openImportedSequence(seq, hit.file, match.index).also { showImportWarnings(opened) }
+                    hub.activate(document)
+                    workspace?.let(::openWorkspace)
+                    if (start != null && end != null) {
+                        openWorkspace("Sequence")
+                        sequenceView.revealRange(start, end)
+                    }
+                }.onFailure { error ->
+                    statusBar.setMessage(error.cause?.message ?: error.message ?: "Unable to open the search result.")
+                }
+            }
+        }.execute()
     }
 
     private fun showProjectCollections() {
@@ -522,6 +703,78 @@ class InstaGeneContent(
             openFileInTab(file)
         }
         projectTreePanel.refresh()
+    }
+
+    private fun showProjectMapOverview() {
+        val current = project ?: return
+        val chooser = JFileChooser(current.root).apply {
+            isMultiSelectionEnabled = true
+            fileFilter = FileTypes.supportedOpenFileFilter()
+        }
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return
+        val files = chooser.selectedFiles.filter { current.relativePath(it) != null }
+        if (files.isEmpty()) return
+        statusBar.setMessage("Loading map overview…")
+        object : SwingWorker<FileOpenBatch, Unit>() {
+            override fun doInBackground(): FileOpenBatch = FileOpenService.loadAll(files)
+
+            override fun done() {
+                if (project !== current) return
+                runCatching { get() }.onSuccess { batch ->
+                    val records = batch.opened.flatMap { opened ->
+                        FileOpenService.sequenceRecords(opened).mapIndexed { index, seq ->
+                            Triple(opened, index, seq)
+                        }
+                    }
+                    val unavailable =
+                        files.size - batch.opened.count { FileOpenService.sequenceRecords(it).isNotEmpty() }
+                    statusBar.setMessage("Found ${records.size} record(s); $unavailable file(s) unavailable for map preview.")
+                    if (records.isEmpty()) return@onSuccess
+                    val list = JList(records.map { (opened, index, seq) ->
+                        "${opened.file.name} [${index + 1}]  ${seq.name}  (${seq.length})"
+                    }.toTypedArray()).apply { selectionMode = ListSelectionModel.SINGLE_SELECTION }
+                    val previews = JPanel(GridLayout(0, 2, 6, 6))
+                    var firstPreview = -1
+                    list.addListSelectionListener {
+                        val pageStart = list.selectedIndex / 6 * 6
+                        if (!it.valueIsAdjusting && list.selectedIndex >= 0 && firstPreview != pageStart) {
+                            firstPreview = pageStart
+                            previews.removeAll()
+                            records.drop(pageStart).take(6).forEach { (opened, index, seq) ->
+                                previews.add(JPanel(BorderLayout()).apply {
+                                    preferredSize = Dimension(300, 290)
+                                    add(JLabel("${opened.file.name} [${index + 1}] · ${seq.name}"), BorderLayout.NORTH)
+                                    add(PlasmidMapPanel(SeqDocument(seq)), BorderLayout.CENTER)
+                                })
+                            }
+                            previews.revalidate()
+                            previews.repaint()
+                        }
+                    }
+                    list.selectedIndex = 0
+                    val panel =
+                        JSplitPane(JSplitPane.HORIZONTAL_SPLIT, JScrollPane(list), JScrollPane(previews)).apply {
+                            preferredSize = Dimension(950, 525)
+                            resizeWeight = 0.3
+                        }
+                    if (JOptionPane.showOptionDialog(
+                            owner, panel, "Project map overview", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE,
+                            null, arrayOf("Open Record", "Close"), "Open Record",
+                        ) == 0
+                    ) {
+                        records.getOrNull(list.selectedIndex)?.let { (opened, index, seq) ->
+                            val selected = ProjectSearchHit(
+                                opened.file, ProjectSearchField.METADATA, seq.name,
+                                recordIndex = index, recordName = seq.name,
+                                recordDigest = org.instagene.core.sequence.SequenceIdentity.recordFingerprint(seq),
+                                sourceSha256 = seq.metadata["SOURCE_SHA256"]
+                            )
+                            openProjectSearchHit(selected, "", current.root, "Map")
+                        }
+                    }
+                }.onFailure { statusBar.setMessage(it.cause?.message ?: it.message ?: "Map overview failed.") }
+            }
+        }.execute()
     }
 
     private fun showBatchOperation(operation: BatchOperation) {
@@ -546,6 +799,7 @@ class InstaGeneContent(
     // ------------------------------------------------------------- documents
 
     private fun openWorkspace(name: String) {
+        if (splitViewActive) toggleSplitView()
         val tab = when (name) {
             PRIMERS_TOOL, DIGEST_TOOL -> {
                 analysisPanel.selectTool(name)
@@ -555,6 +809,11 @@ class InstaGeneContent(
         }
         val index = toolTabs.indexOfTab(tab)
         if (index >= 0) toolTabs.selectedIndex = index
+    }
+
+    /** Toggles the shared Map/Sequence split workspace. */
+    fun toggleSplitView() {
+        splitViewToggleAction?.invoke()
     }
 
     private fun savedToolTab(): Int {
@@ -572,6 +831,11 @@ class InstaGeneContent(
     }
 
     private fun restoreToolTab(position: Int) {
+        if (position == legacySplitViewPosition) {
+            openWorkspace("Sequence")
+            toggleSplitView()
+            return
+        }
         val destination = savedToolOrder[position.coerceIn(savedToolOrder.indices)]
         if (destination == "Analysis" && analysisPanel.selectedTool() in listOf(PRIMERS_TOOL, DIGEST_TOOL)) {
             analysisPanel.selectTool("Search")
@@ -593,6 +857,19 @@ class InstaGeneContent(
                 SequenceEditService.extractSelection(target.document)?.let { openSequence(it) }
                 showTab("Sequence")
             }
+            SequenceContextAction.CITE_SELECTION -> infoPanel.citeRange(
+                target.document,
+                target.start,
+                target.end,
+                create = false
+            )
+
+            SequenceContextAction.CITE_SELECTION_NEW -> infoPanel.citeRange(
+                target.document,
+                target.start,
+                target.end,
+                create = true
+            )
             SequenceContextAction.EDIT_FEATURE -> featuresPanel.editFeatureElement(row)
             SequenceContextAction.REVEAL_FEATURE -> featuresPanel.revealFeature(row)
             SequenceContextAction.OPEN_FEATURES -> {
@@ -630,6 +907,16 @@ class InstaGeneContent(
         val doc = SeqDocument(seq, file)
         addDocument(doc)
         return doc
+    }
+
+    private fun openImportedSequence(seq: Seq, source: File, index: Int): SeqDocument {
+        val document = SeqDocument(seq).apply {
+            protectedImportSource = source
+            rememberImportedRecord(seq, index)
+        }
+        projectRevisions[document] = ProjectReload.snapshot(source)
+        addDocument(document)
+        return document
     }
 
     /** Fetches an NCBI accession in the background and opens it as a new tab. */
@@ -848,6 +1135,11 @@ class InstaGeneContent(
                     noteRecent(openSequence(opened.sequence, opened.file), opened.file)
                 }
             }
+            is OpenedFile.SequenceRecords -> openSequenceRecords(opened)
+            is OpenedFile.ImportedSequence -> {
+                openImportedSequence(opened.sequence, opened.file, 0)
+                showImportWarnings(opened)
+            }
             is OpenedFile.Text -> {
                 if (hub.documentFor(opened.file) == null) openText(opened.text, opened.file)
             }
@@ -861,6 +1153,99 @@ class InstaGeneContent(
                 ensureSequenceWorkspace(opened.sequences.first())
                 analysisPanel.showAlignment(opened.sequences, opened.file)
             }
+            is OpenedFile.Gel -> {
+                if (activeDoc !is SeqDocument) newDocument()
+                openWorkspace("Analysis")
+                runCatching { analysisPanel.showGel(opened.layout) }
+                    .onFailure { statusBar.setMessage(it.message ?: "Unable to open gel layout.") }
+            }
+        }
+    }
+
+    private fun openSequenceRecords(opened: OpenedFile.SequenceRecords) {
+        val records = opened.records
+        val selected = if (GraphicsEnvironment.isHeadless()) records.indices.toList() else {
+            val list = JList(records.mapIndexed { index, seq ->
+                "${index + 1}. ${seq.name} (${seq.length} ${if (seq.kind == SeqKind.PROTEIN) "aa" else "bp"})"
+            }.toTypedArray()).apply {
+                selectionMode = ListSelectionModel.MULTIPLE_INTERVAL_SELECTION
+                visibleRowCount = minOf(records.size, 10)
+                selectedIndex = 0
+            }
+            when (JOptionPane.showOptionDialog(
+                this, JScrollPane(list), "Open records from ${opened.file.name}",
+                JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null,
+                arrayOf("Open Selected", "Open All", "Convert Selected", "Cancel"), "Open Selected",
+            )) {
+                0 -> list.selectedIndices.toList()
+                1 -> records.indices.toList()
+                2 -> {
+                    convertSelectedRecords(opened, list.selectedIndices.toList())
+                    emptyList()
+                }
+
+                else -> emptyList()
+            }
+        }
+        // The source file holds several records. Give each imported document its own Save As path.
+        selected.forEach { openImportedSequence(records[it], opened.file, it) }
+    }
+
+    private fun convertSelectedRecords(opened: OpenedFile.SequenceRecords, selected: List<Int>) {
+        if (selected.isEmpty()) return
+        val chooser = JFileChooser(opened.file.parentFile).apply {
+            fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+            dialogTitle = "Choose GenBank output folder"
+        }
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return
+        val directory = chooser.selectedFile.toPath().toAbsolutePath().normalize()
+        if (!Files.isDirectory(directory)) {
+            statusBar.setMessage("Choose an existing output folder.")
+            return
+        }
+        val outputs = selected.associateWith { index ->
+            val stem = opened.records[index].name.replace(Regex("[^A-Za-z0-9_-]"), "_").take(80).ifBlank { "record" }
+            directory.resolve("${index + 1}-$stem.gb")
+        }
+        val collisions = outputs.values.filter { Files.exists(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }
+        if (collisions.isNotEmpty()) {
+            JOptionPane.showMessageDialog(
+                owner,
+                "Choose a folder without these files:\n" +
+                        collisions.joinToString("\n") { it.fileName.toString() },
+                "GenBank output collisions",
+                JOptionPane.WARNING_MESSAGE
+            )
+            return
+        }
+        val preview = JTextArea(outputs.values.joinToString("\n") { it.toString() }, minOf(outputs.size, 12), 64)
+            .apply { isEditable = false; caretPosition = 0 }
+        if (JOptionPane.showConfirmDialog(
+                owner, JScrollPane(preview), "Write ${outputs.size} GenBank files?",
+                JOptionPane.OK_CANCEL_OPTION
+            ) != JOptionPane.OK_OPTION
+        ) return
+        object : SwingWorker<List<FileOpenFailure>, Unit>() {
+            override fun doInBackground(): List<FileOpenFailure> = outputs.mapNotNull { (index, path) ->
+                runCatching {
+                    FileOpenService.writeGenBankCopy(opened.records[index], path)
+                }.exceptionOrNull()?.let { FileOpenFailure(path.toFile(), it.message ?: "Unable to write record") }
+            }
+
+            override fun done() {
+                val failures = get()
+                statusBar.setMessage("Wrote ${outputs.size - failures.size} of ${outputs.size} GenBank files.")
+                showOpenFailures(failures)
+            }
+        }.execute()
+    }
+
+    private fun showImportWarnings(opened: OpenedFile) {
+        if (opened is OpenedFile.ImportedSequence && !GraphicsEnvironment.isHeadless()) {
+            JOptionPane.showMessageDialog(
+                owner, opened.warnings.joinToString("\n") + "\nUse Save As to save the imported record.",
+                "SnapGene import", JOptionPane.INFORMATION_MESSAGE,
+            )
         }
     }
 
@@ -988,7 +1373,8 @@ class InstaGeneContent(
         pendingTreeRatio = opened.manifest.layout.treeSplitRatio.coerceIn(0.0, 1.0)
         if (fileBrowserVisible) applyExpandedTreeWidth()
         val files = opened.openDocuments()
-        if (files.isEmpty()) {
+        val imported = opened.manifest.importedRecords
+        if (files.isEmpty() && imported.isEmpty()) {
             restoreToolTab(opened.manifest.layout.activeToolTab)
             persistProject()
             updateWorkingState()
@@ -998,39 +1384,65 @@ class InstaGeneContent(
         }
         loadingProject = true
         Thread {
-            val loaded = files.mapNotNull { f ->
-                when (FileTypes.classify(f)) {
-                    FileType.SEQUENCE -> runCatching { SeqIO.read(f) }.getOrNull()?.let { Opened.Sequence(it, f) }
-                    FileType.TEXT -> runCatching { f.readText() }.getOrNull()?.let { Opened.Text(it, f) }
-                    // Images, PDFs and unknown binaries stay on disk; the tree
-                    // panel still lists them for "open in folder".
-                    else -> null
-                }
+            val loaded = files.mapNotNull(::loadProjectDocument).map { RestoredTab(it) }.toMutableList()
+            val restored = loadImportedProjectRecords(opened, imported)
+            for (tab in restored) {
+                val index = (tab.record?.tabIndex ?: loaded.size).coerceIn(0, loaded.size)
+                loaded.add(index, tab)
             }
+            val missingRecords = imported - restored.mapNotNull { it.record }.toSet()
             SwingUtilities.invokeLater {
+                if (project !== opened) return@invokeLater
+                var activeImported: SeqDocument? = null
                 loaded.forEach { item ->
-                    if (hub.documentFor(item.file) == null) {
-                        when (item) {
-                            is Opened.Sequence -> openSequence(item.seq, item.file)
-                            is Opened.Text -> openText(item.text, item.file)
-                        }
-                    }
+                    val document = restoreProjectTab(item)
+                    if (item.record != null && item.record == opened.manifest.activeImportedRecord) activeImported =
+                        document
                 }
                 opened.activeDocument()?.let { active -> hub.documentFor(active)?.let { hub.activate(it) } }
+                activeImported?.let(hub::activate)
                 restoreToolTab(opened.manifest.layout.activeToolTab)
                 loadingProject = false
                 persistProject()
                 rebuildMenuBar()
                 projectTreePanel.startWatching()
+                if (missingRecords.isNotEmpty()) statusBar.setMessage(
+                    "Reopen the source to reselect unavailable or ambiguous records: ${missingRecords.joinToString { "${it.path}: ${it.name}" }}",
+                )
             }
         }.apply { isDaemon = false; name = "ProjectLoader" }.start()
     }
 
-    /** A document recovered from disk during [openProjectAt], already classified. */
-    private sealed class Opened(val file: File) {
-        class Sequence(val seq: Seq, file: File) : Opened(file)
-        class Text(val text: String, file: File) : Opened(file)
+    private data class RestoredTab(
+        val source: OpenedFile, val record: ProjectImportedRecord? = null, val match: IndexedValue<Seq>? = null,
+    )
+
+    private fun loadImportedProjectRecords(
+        project: SeqProject,
+        records: List<ProjectImportedRecord>
+    ): List<RestoredTab> {
+        val sources =
+            records.map { it.path }.distinct().associateWith { project.resolvePath(it)?.let(::loadProjectDocument) }
+        return records.sortedBy { it.tabIndex }.mapNotNull { record ->
+            val source = sources[record.path] ?: return@mapNotNull null
+            val match =
+                FileOpenService.locateRecord(source, record.index, record.name, record.fingerprint, record.sourceSha256)
+                    ?: return@mapNotNull null
+            RestoredTab(source, record, match)
+        }
     }
+
+    private fun restoreProjectTab(tab: RestoredTab): SeqDocument? {
+        val match = tab.match
+        if (match != null) return openImportedSequence(match.value, tab.source.file, match.index).also {
+            showImportWarnings(tab.source)
+        }
+        if (hub.documentFor(tab.source.file) == null) applyOpenedFile(tab.source)
+        return null
+    }
+
+    private fun loadProjectDocument(file: File): OpenedFile? = runCatching { FileOpenService.load(file) }.getOrNull()
+        ?.takeIf { it is OpenedFile.Sequence || it is OpenedFile.SequenceRecords || it is OpenedFile.ImportedSequence || it is OpenedFile.Text }
 
     /** A stable EDT snapshot of one project-backed tab before a reload worker examines the filesystem. */
     private data class ProjectReloadCandidate(
@@ -1038,11 +1450,13 @@ class InstaGeneContent(
         val file: File,
         val previousRevision: ProjectFileRevision?,
         val dirty: Boolean,
+        val record: ProjectImportedRecord?,
     )
 
     /** Parsed replacement content applied only after a final dirty-state recheck on the EDT. */
     private sealed class ReloadedProjectDocument(val document: Doc, val file: File) {
-        class Sequence(document: SeqDocument, val sequence: Seq, file: File) : ReloadedProjectDocument(document, file)
+        class Sequence(document: SeqDocument, val sequence: Seq, file: File, val recordIndex: Int? = null) :
+            ReloadedProjectDocument(document, file)
         class Text(document: TextDocument, val text: String, file: File) : ReloadedProjectDocument(document, file)
     }
 
@@ -1055,9 +1469,20 @@ class InstaGeneContent(
         p.setOpenDocuments(hub.openDocuments.mapNotNull { it.file })
         val active = activeDoc?.file
         p.setActive(if (active != null && p.relativePath(active) != null) active else null)
+        val records = hub.openDocuments.mapIndexedNotNull { index, doc -> importedRecord(p, doc, index) }
+        p.setImportedRecords(records, activeDoc?.let { importedRecord(p, it, hub.openDocuments.indexOf(it)) })
         p.setLayout(ProjectLayout(activeToolTab = savedToolTab(), treeSplitRatio = splitRatio()))
         p.save()
         editRecorder.flush()
+    }
+
+    private fun importedRecord(project: SeqProject, doc: Doc, tabIndex: Int): ProjectImportedRecord? {
+        if (doc !is SeqDocument || doc.file != null) return null
+        val path = doc.protectedImportSource?.let(project::relativePath) ?: return null
+        return ProjectImportedRecord(
+            path, doc.importedRecordIndex, doc.importedRecordName, tabIndex,
+            doc.importedRecordFingerprint, doc.importedSourceSha256
+        )
     }
 
     /**
@@ -1075,46 +1500,73 @@ class InstaGeneContent(
         val p = project ?: return
         if (projectReloadPending) return
         projectReloadPending = true
-        val candidates = hub.openDocuments.mapNotNull { document ->
-            val file = document.file ?: return@mapNotNull null
-            if (p.relativePath(file) == null) return@mapNotNull null
-            ProjectReloadCandidate(document, file, projectRevisions[document] ?: ProjectReload.snapshot(file), document.isDirty)
+        val candidates = hub.openDocuments.mapIndexedNotNull { index, document ->
+            val record = importedRecord(p, document, index)
+            val file = document.file ?: record?.let { p.resolvePath(it.path) } ?: return@mapIndexedNotNull null
+            if (p.relativePath(file) == null) return@mapIndexedNotNull null
+            ProjectReloadCandidate(
+                document,
+                file,
+                projectRevisions[document] ?: ProjectReload.snapshot(file),
+                document.isDirty,
+                record
+            )
         }
         val alreadyOpenPaths = hub.openDocuments.mapNotNull { it.file }.map { it.canonicalFile.path }.toSet()
+        val openRecords = candidates.mapNotNull { it.record?.copy(tabIndex = 0) }.toSet()
         Thread {
             val decisions = candidates.associateWith { candidate ->
                 ProjectReload.decide(candidate.previousRevision, ProjectReload.snapshot(candidate.file), candidate.dirty)
             }
-            val replacements = decisions.filterValues { it.disposition == ProjectReloadDisposition.RELOAD_FROM_DISK }
-                .keys.mapNotNull { candidate ->
-                    runCatching {
-                        when (val document = candidate.document) {
-                            is SeqDocument -> ReloadedProjectDocument.Sequence(document, SeqIO.read(candidate.file), candidate.file)
-                            is TextDocument -> ReloadedProjectDocument.Text(document, candidate.file.readText(), candidate.file)
-                            else -> null
+            val reloadCandidates =
+                decisions.filterValues { it.disposition == ProjectReloadDisposition.RELOAD_FROM_DISK }.keys
+            val loadedFiles = reloadCandidates.map { it.file }.distinct().associateWith(::loadProjectDocument)
+            val replacements = reloadCandidates.mapNotNull { candidate ->
+                when (val document = candidate.document) {
+                    is SeqDocument -> {
+                        val source = loadedFiles[candidate.file] ?: return@mapNotNull null
+                        val record = candidate.record
+                        if (record == null) {
+                            (source as? OpenedFile.Sequence)?.let {
+                                ReloadedProjectDocument.Sequence(document, it.sequence, candidate.file)
+                            }
+                        } else {
+                            FileOpenService.locateRecord(
+                                source,
+                                record.index,
+                                record.name,
+                                record.fingerprint,
+                                record.sourceSha256
+                            )?.let {
+                                ReloadedProjectDocument.Sequence(document, it.value, candidate.file, it.index)
+                            }
                         }
-                    }.getOrNull()
+                    }
+
+                    is TextDocument -> (loadedFiles[candidate.file] as? OpenedFile.Text)?.let {
+                        ReloadedProjectDocument.Text(document, it.text, candidate.file)
+                    }
+
+                    else -> null
                 }
-            val manifestEntries = if (includeManifest) SeqProject.open(p.root).manifest.openDocs else emptyList()
+            }
+            val manifest = if (includeManifest) SeqProject.open(p.root).manifest else null
+            val manifestEntries = manifest?.openDocs.orEmpty()
             val newlyDeclared = manifestEntries.mapNotNull { p.resolvePath(it)?.takeIf(File::isFile) }
                 .filter { it.canonicalFile.path !in alreadyOpenPaths }
-                .mapNotNull { file ->
-                    runCatching {
-                        when (FileTypes.classify(file)) {
-                            FileType.SEQUENCE -> SeqIO.read(file).let { Opened.Sequence(it, file) }
-                            FileType.TEXT -> file.readText().let { Opened.Text(it, file) }
-                            else -> null
-                        }
-                    }.getOrNull()
-                }
+                .mapNotNull(::loadProjectDocument)
+                .map { RestoredTab(it) }
+            val declaredRecords = manifest?.importedRecords.orEmpty().filter { it.copy(tabIndex = 0) !in openRecords }
+            val restoredRecords = loadImportedProjectRecords(p, declaredRecords)
+            val added = newlyDeclared + restoredRecords
             SwingUtilities.invokeLater {
                 if (project !== p) return@invokeLater
                 projectReloadPending = false
                 var refreshed = 0
                 var preserved = 0
-                var missing = 0
+                var missing = reloadCandidates.size - replacements.size + declaredRecords.size - restoredRecords.size
                 for ((candidate, decision) in decisions) {
-                    projectRevisions[candidate.document] = decision.currentRevision
+                    if (candidate !in reloadCandidates) projectRevisions[candidate.document] = decision.currentRevision
                     when (decision.disposition) {
                         ProjectReloadDisposition.PRESERVE_LOCAL_CONFLICT,
                         ProjectReloadDisposition.PRESERVE_MISSING_LOCAL -> preserved++
@@ -1130,32 +1582,28 @@ class InstaGeneContent(
                         continue
                     }
                     when (replacement) {
-                        is ReloadedProjectDocument.Sequence -> (replacement.document as SeqDocument).reset(replacement.sequence, replacement.file)
+                        is ReloadedProjectDocument.Sequence -> (replacement.document as SeqDocument).apply {
+                            replacement.recordIndex?.let { rememberImportedRecord(replacement.sequence, it) }
+                            reset(replacement.sequence, replacement.file.takeIf { replacement.recordIndex == null })
+                        }
                         is ReloadedProjectDocument.Text -> (replacement.document as TextDocument).reset(replacement.text, replacement.file)
                     }
                     projectRevisions[replacement.document] = ProjectReload.snapshot(replacement.file)
                     refreshed++
                 }
-                if (newlyDeclared.isNotEmpty()) {
+                if (added.isNotEmpty()) {
                     loadingProject = true
                     try {
-                        newlyDeclared.forEach { opened ->
-                            if (hub.documentFor(opened.file) == null) {
-                                when (opened) {
-                                    is Opened.Sequence -> openSequence(opened.seq, opened.file)
-                                    is Opened.Text -> openText(opened.text, opened.file)
-                                }
-                            }
-                        }
+                        added.forEach(::restoreProjectTab)
                     } finally {
                         loadingProject = false
                     }
                 }
                 val parts = buildList {
                     if (refreshed > 0) add("reloaded $refreshed clean file${if (refreshed == 1) "" else "s"}")
-                    if (newlyDeclared.isNotEmpty()) add("opened ${newlyDeclared.size} manifest file${if (newlyDeclared.size == 1) "" else "s"}")
+                    if (added.isNotEmpty()) add("opened ${added.size} manifest file${if (added.size == 1) "" else "s"}")
                     if (preserved > 0) add("preserved $preserved local change${if (preserved == 1) "" else "s"}")
-                    if (missing > 0) add("kept $missing missing-file tab${if (missing == 1) "" else "s"}")
+                    if (missing > 0) add("$missing unavailable file(s) or record(s)")
                 }
                 lastProjectReloadStatus = if (parts.isEmpty()) "Project reload: no external changes." else "Project reload: ${parts.joinToString("; ")}."
                 statusBar.setMessage(lastProjectReloadStatus)
@@ -1210,7 +1658,16 @@ class InstaGeneContent(
     private fun activeElnBundleRequest(): ElnBundleRequest? {
         val document = activeDoc as? SeqDocument ?: return null
         val sequence = document.seq
-        val attachments = if (sequence.length == 0) emptyList() else listOf(renderElnMapAttachment(document))
+        val attachments = buildList {
+            if (sequence.length > 0) add(renderElnMapAttachment(document))
+            val history = HistoryHandoff.fromEntries(editRecorder.checkpointsFor(document), document.seq)
+            if (history.checkpoints.isNotEmpty()) add(
+                ElnAttachment(
+                    HistoryHandoff.BUNDLE_PATH, history.encode().encodeToByteArray(), "application/json",
+                    description = "Available document snapshots in chronological order",
+                )
+            )
+        }
         val provenance = buildMap {
             document.file?.let { source ->
                 val relative = project?.relativePath(source)
@@ -1550,6 +2007,8 @@ class InstaGeneContent(
                 isFileBrowserVisible = { fileBrowserVisible },
                 onFileBrowserVisible = { visible -> setFileBrowserVisible(visible) },
                 onSelectToolTab = ::openWorkspace,
+                isSplitViewActive = { splitViewActive },
+                onToggleSplitView = ::toggleSplitView,
             ),
             tools = ToolsMenu(
                 menusDoc,
@@ -1683,6 +2142,16 @@ class InstaGeneContent(
                 openWorkspace(name)
             })
         }
+        add(
+            CommandPaletteCommand(
+                "workspace.split-view",
+                "Toggle Split View",
+                "Show the map and sequence editor together",
+                listOf("map sequence workspace"),
+            ) {
+                ensureSequenceWorkspace(Seq(""))
+                toggleSplitView()
+            })
         analysisPanel.toolNames().filterNot { it == PRIMERS_TOOL || it == DIGEST_TOOL }.forEach { name ->
             val id = if (name == ENZYME_REPORTS_TOOL) "analysis.enzymes" else "analysis.${name.lowercase()}"
             add(CommandPaletteCommand(id, "Open $name", "Analysis tool", listOf("analysis tool workflow")) {
@@ -1732,6 +2201,7 @@ class InstaGeneContent(
         addSeparator()
         add(menuItem("Search Project...") { showProjectSearch(promptIfBlank = true) }.apply { isEnabled = hasProject })
         add(menuItem("Collections...") { showProjectCollections() }.apply { isEnabled = hasProject })
+        add(menuItem("Map Overview…") { showProjectMapOverview() }.apply { isEnabled = hasProject })
         addSeparator()
         add(menuItem("Batch Convert...") { showBatchOperation(BatchOperation.CONVERT) }.apply { isEnabled = hasProject })
         add(menuItem("Batch Annotate...") { showBatchOperation(BatchOperation.ANNOTATE) }.apply { isEnabled = hasProject })
@@ -1763,39 +2233,135 @@ class InstaGeneContent(
         return menuShortcutWithShift(keyCode)
     }
 
-    private fun buildToolTabs(): JTabbedPane {
-        // The main sequence editor lives on the Sequence tab, so it is only
-        // visible while that tab is selected.
+    private fun buildToolTabs(): JPanel {
         val editorScroll = JScrollPane(sequenceView).apply {
             horizontalScrollBar.unitIncrement = 10
             verticalScrollBar.unitIncrement = 17
         }
 
+        val mapTab = JPanel(BorderLayout()).apply {
+            add(plasmidMapPanel, BorderLayout.CENTER)
+        }
+        val sequenceEditor = JPanel(BorderLayout()).apply {
+            add(ResponsiveToolbar(FlowLayout.LEFT, 6, 4).apply {
+                val back = JButton("Back").apply { isEnabled = false; addActionListener { sequenceInteraction.back() } }
+                val open = JButton("Open selected annotation").apply {
+                    isEnabled = false; addActionListener { sequenceInteraction.openSelected() }
+                }
+                val bases = JButton("Select bases").apply {
+                    isEnabled = false; addActionListener { sequenceInteraction.selectBases() }
+                }
+                add(open); add(bases); add(back)
+                sequenceInteraction.addListener {
+                    open.isEnabled = sequenceInteraction.selected != null
+                    bases.isEnabled = open.isEnabled
+                    open.text = sequenceInteraction.selected?.let { "Open in ${it.tab}" } ?: "Open selected annotation"
+                    back.text = sequenceInteraction.backTab?.let { "Back to $it" } ?: "Back"
+                    back.isEnabled = sequenceInteraction.backTab != null
+                }
+            }, BorderLayout.NORTH)
+            add(editorScroll, BorderLayout.CENTER)
+        }
+        val sequenceTab = JPanel(BorderLayout()).apply { add(sequenceEditor, BorderLayout.CENTER) }
+        val split = JSplitPane(JSplitPane.HORIZONTAL_SPLIT).apply {
+            resizeWeight = 0.5
+            isContinuousLayout = true
+        }
+        val splitToggle = JToggleButton("Split View").apply {
+            toolTipText = "Show the map and sequence editor together"
+            addActionListener { toggleSplitView() }
+        }
+        val splitWorkspace = JPanel(BorderLayout()).apply {
+            val arrangement = JComboBox(arrayOf("Side by side", "Stacked"))
+            arrangement.addActionListener {
+                split.orientation = if (arrangement.selectedIndex == 0) JSplitPane.HORIZONTAL_SPLIT
+                else JSplitPane.VERTICAL_SPLIT
+                split.setDividerLocation(0.5)
+            }
+            add(ResponsiveToolbar(FlowLayout.LEFT, 6, 2).apply {
+                val label = JLabel("Arrangement").apply { labelFor = arrangement }
+                add(label)
+                add(arrangement)
+                add(splitToggle)
+            }, BorderLayout.NORTH)
+            add(split, BorderLayout.CENTER)
+        }
+        var splitHostIndex = -1
+        var changingSplitSelection = false
+
         toolTabs.apply {
             addTab("Info", infoPanel)
-            addTab("Map", plasmidMapPanel)
-            addTab("Sequence", JPanel(BorderLayout()).apply {
-                add(JPanel(FlowLayout(FlowLayout.LEFT, 6, 4)).apply {
-                    val back = JButton("Back").apply { isEnabled = false; addActionListener { sequenceInteraction.back() } }
-                    val open = JButton("Open selected annotation").apply { isEnabled = false; addActionListener { sequenceInteraction.openSelected() } }
-                    val bases = JButton("Select bases").apply { isEnabled = false; addActionListener { sequenceInteraction.selectBases() } }
-                    add(open); add(bases); add(back)
-                    sequenceInteraction.addListener {
-                        open.isEnabled = sequenceInteraction.selected != null
-                        bases.isEnabled = open.isEnabled
-                        open.text = sequenceInteraction.selected?.let { "Open in ${it.tab}" } ?: "Open selected annotation"
-                        back.text = sequenceInteraction.backTab?.let { "Back to $it" } ?: "Back"
-                        back.isEnabled = sequenceInteraction.backTab != null
-                    }
-                }, BorderLayout.NORTH)
-                add(editorScroll, BorderLayout.CENTER)
-            })
+            addTab("Map", mapTab)
+            addTab("Sequence", sequenceTab)
             addTab("Features", featuresPanel)
             addTab("Library", libraryPanel)
             addTab("Analysis", analysisPanel)
             addTab("History", editHistoryPanel)
         }
-        return toolTabs
+
+        fun syncSplitControls() {
+            splitToggle.isSelected = splitViewActive
+            menus.values.forEach { it.view.syncSplitView() }
+        }
+
+        fun setSplitView(active: Boolean, requestedTab: Int? = null) {
+            if (active == splitViewActive) return
+            if (active) {
+                val selectedTitle = toolTabs.selectedIndex.takeIf { it >= 0 }?.let(toolTabs::getTitleAt)
+                val hostTitle = selectedTitle?.takeIf { it == "Map" || it == "Sequence" } ?: "Sequence"
+                val hostIndex = toolTabs.indexOfTab(hostTitle)
+                if (hostIndex < 0) return
+                if (toolTabs.selectedIndex != hostIndex) {
+                    changingSplitSelection = true
+                    toolTabs.selectedIndex = hostIndex
+                    changingSplitSelection = false
+                }
+                splitViewPreviousWorkspace = hostTitle
+                splitHostIndex = hostIndex
+                splitViewActive = true
+                split.leftComponent = plasmidMapPanel
+                split.rightComponent = sequenceEditor
+                toolTabs.setComponentAt(splitHostIndex, splitWorkspace)
+                toolTabs.selectedIndex = splitHostIndex
+                SwingUtilities.invokeLater { if (splitViewActive) split.setDividerLocation(0.5) }
+            } else {
+                splitViewActive = false
+                split.leftComponent = null
+                split.rightComponent = null
+                mapTab.add(plasmidMapPanel, BorderLayout.CENTER)
+                sequenceTab.add(sequenceEditor, BorderLayout.CENTER)
+                mapTab.revalidate()
+                sequenceTab.revalidate()
+                val hostIndex = splitHostIndex
+                if (hostIndex >= 0) toolTabs.setComponentAt(
+                    hostIndex,
+                    if (splitViewPreviousWorkspace == "Map") mapTab else sequenceTab
+                )
+                splitHostIndex = -1
+                val destination = requestedTab ?: toolTabs.indexOfTab(splitViewPreviousWorkspace).takeIf { it >= 0 }
+                ?: toolTabs.indexOfTab("Sequence")
+                if (destination >= 0) {
+                    changingSplitSelection = true
+                    toolTabs.selectedIndex = destination
+                    changingSplitSelection = false
+                }
+            }
+            syncSplitControls()
+            rememberToolTab()
+        }
+
+        toolTabs.addChangeListener {
+            if (splitViewActive && !changingSplitSelection && toolTabs.selectedIndex != splitHostIndex) {
+                setSplitView(false, toolTabs.selectedIndex)
+            }
+        }
+        splitViewToggleAction = { setSplitView(!splitViewActive) }
+        workspaceHost.apply {
+            add(toolTabs, workspaceToolsCard)
+            (layout as CardLayout).show(this, workspaceToolsCard)
+        }
+        syncSplitControls()
+        return workspaceHost
     }
 
     /** The tab strip and editor of the working view. */

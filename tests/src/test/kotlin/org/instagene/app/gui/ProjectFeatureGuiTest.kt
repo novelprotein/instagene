@@ -17,12 +17,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import javax.swing.JButton
-import javax.swing.JTextArea
-import javax.swing.JMenu
-import javax.swing.JTabbedPane
-import javax.swing.JTable
-import javax.swing.SwingUtilities
+import javax.swing.*
 import kotlin.test.*
 
 class ProjectFeatureGuiTest {
@@ -66,7 +61,21 @@ class ProjectFeatureGuiTest {
         assertFalse(onEdt { content.menuBar.getMenu(4)!!.isEnabled }, "Sequence Tools stay disabled without a sequence tab.")
         assertFalse(onEdt { content.menuBar.getMenu(6)!!.isEnabled }, "Sequence Actions stay disabled without a sequence tab.")
         assertEquals(
-            listOf("Workflow Library…", "New Project...", "Open Project...", "Close Project", "Reload Project from Disk", "ELN / Lab Notebook", "Search Project...", "Collections...", "Batch Convert...", "Batch Annotate...", "Batch Update Properties...", "Recent Projects"),
+            listOf(
+                "Workflow Library…",
+                "New Project...",
+                "Open Project...",
+                "Close Project",
+                "Reload Project from Disk",
+                "ELN / Lab Notebook",
+                "Search Project...",
+                "Collections...",
+                "Map Overview…",
+                "Batch Convert...",
+                "Batch Annotate...",
+                "Batch Update Properties...",
+                "Recent Projects"
+            ),
             menuItemTexts(projectMenu),
         )
         assertFalse(

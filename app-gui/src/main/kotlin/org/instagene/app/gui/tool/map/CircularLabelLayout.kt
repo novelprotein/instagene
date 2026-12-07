@@ -4,6 +4,49 @@ data class CircularLabelMetrics(val height: Int, val ascent: Int, val descent: I
 
 /** Logical-space callout geometry, independent of painting and Swing state. */
 object CircularLabelLayout {
+    /**
+     * Return compact preferred baselines for labels whose leaders originate at
+     * the supplied circular anchors. The result keeps the labels in anchor
+     * order and only spreads them when the text rows would collide.
+     */
+    fun anchoredBaselines(
+        anchors: List<Int>,
+        metrics: CircularLabelMetrics,
+        canvasHeight: Int,
+        zoomPadding: Int,
+    ): List<Int> {
+        if (anchors.isEmpty()) return emptyList()
+        val topLimit = metrics.ascent + 11
+        val bottomLimit = (canvasHeight - metrics.descent - 11).coerceAtLeast(topLimit)
+        val preferredSpacing = metrics.height + 15 + zoomPadding
+        val minimumSpacing = metrics.height + 14
+        val spacing = if (anchors.size == 1) preferredSpacing else {
+            minOf(
+                preferredSpacing,
+                ((bottomLimit - topLimit).toDouble() / (anchors.size - 1)).toInt().coerceAtLeast(1)
+            )
+                .coerceAtLeast(minimumSpacing)
+        }
+        val preferred = anchors.map { it + (metrics.ascent - metrics.descent) / 2 }
+        val baselines = ArrayList<Int>(anchors.size)
+        preferred.forEachIndexed { index, value ->
+            val previous = baselines.getOrNull(index - 1)
+            baselines += value.coerceAtLeast(previous?.plus(spacing) ?: topLimit)
+        }
+        val shift = (baselines.last() - bottomLimit).coerceAtLeast(0)
+        if (shift > 0) {
+            for (index in baselines.indices) baselines[index] -= shift
+        }
+        if (baselines.first() < topLimit) {
+            val compactSpacing = minimumSpacing
+            baselines[0] = topLimit
+            for (index in 1 until baselines.size) {
+                baselines[index] = baselines[index - 1] + compactSpacing
+            }
+        }
+        return baselines.map { it.coerceIn(topLimit, bottomLimit) }
+    }
+
     fun baselines(
         count: Int,
         metrics: CircularLabelMetrics,

@@ -1,6 +1,7 @@
 package org.instagene.app.gui.edit
 
 import org.instagene.app.gui.document.Doc
+import org.instagene.app.gui.document.SeqDocument
 import org.instagene.app.gui.document.TextDocument
 import org.instagene.core.project.EditEntry
 import org.instagene.core.project.EditHistory
@@ -30,6 +31,10 @@ class EditRecorder(
     /** The clock, injectable for tests. */
     private val now: () -> Long = System::currentTimeMillis,
 ) {
+    private companion object {
+        const val CHECKPOINT_LIMIT = 32
+        const val CHECKPOINT_CONTENT_LIMIT = 25_000
+    }
 
     /** Receives a callback whenever the recorded history changes. */
     fun interface Listener {
@@ -51,6 +56,11 @@ class EditRecorder(
 
     fun addListener(listener: Listener) {
         listeners += listener
+    }
+
+    internal fun checkpointsFor(doc: Doc): List<EditEntry> {
+        val label = doc.file?.let { project?.relativePath(it) } ?: return emptyList()
+        return entries.filter { it.doc == label }
     }
 
     private fun notifyChanged() {
@@ -108,7 +118,12 @@ class EditRecorder(
             EditKind.EDIT -> recordEdit(doc, label ?: "edit", detail)
             EditKind.UNDO, EditKind.REDO -> {
                 val prefix = if (kind == EditKind.UNDO) "Undo " else "Redo "
-                append(EditEntry(now(), kind, documentLabel(doc), prefix + (label ?: "edit"), detail))
+                append(
+                    withCheckpoint(
+                        EditEntry(now(), kind, documentLabel(doc), prefix + (label ?: "edit"), detail),
+                        doc
+                    )
+                )
             }
             else -> {}
         }
@@ -126,19 +141,35 @@ class EditRecorder(
                 last.label == "edit" &&
                 time - last.timestamp < coalesceWindowMs
             ) {
-                entries = entries.dropLast(1) + last.copy(timestamp = time, detail = "${doc.text.length} chars")
+                entries = entries.dropLast(1) + withCheckpoint(
+                    last.copy(
+                        timestamp = time,
+                        detail = "${doc.text.length} chars"
+                    ), doc
+                )
                 return // coalesced: held in memory until the run closes with an append or flush
             }
-            append(EditEntry(time, EditKind.EDIT, docLabel, "edit", "${doc.text.length} chars"))
+            append(withCheckpoint(EditEntry(time, EditKind.EDIT, docLabel, "edit", "${doc.text.length} chars"), doc))
             return
         }
-        append(EditEntry(time, EditKind.EDIT, docLabel, label, detail))
+        append(withCheckpoint(EditEntry(time, EditKind.EDIT, docLabel, label, detail), doc))
+    }
+
+    private fun withCheckpoint(entry: EditEntry, doc: Doc): EditEntry = when (doc) {
+        is SeqDocument -> entry.copy(snapshotSeq = doc.seq.takeIf { it.length <= CHECKPOINT_CONTENT_LIMIT && it.features.size <= 250 })
+        is TextDocument -> entry.copy(snapshotText = doc.text.takeIf { it.length <= CHECKPOINT_CONTENT_LIMIT })
+        else -> entry
     }
 
     /** Appends [entry], trims to [historyLimit], and immediately persists the result. */
     private fun append(entry: EditEntry) {
         val next = entries + entry
-        entries = if (next.size > historyLimit) next.takeLast(historyLimit) else next
+        var remaining = CHECKPOINT_LIMIT
+        entries = next.takeLast(historyLimit).asReversed().map { event ->
+            if (event.snapshotSeq == null && event.snapshotText == null) event
+            else if (remaining-- > 0) event
+            else event.copy(snapshotSeq = null, snapshotText = null)
+        }.asReversed()
         flush()
         notifyChanged()
     }

@@ -11,8 +11,8 @@ import org.instagene.core.sequence.Seq
 import java.awt.BorderLayout
 import java.awt.Window
 import java.io.File
-import javax.swing.JPanel
 import javax.swing.JComponent
+import javax.swing.JPanel
 
 /** Persistent GUI workspace for sequence analysis workflows. */
 class AnalysisPanel(
@@ -87,6 +87,8 @@ class AnalysisPanel(
     fun showAlignment(sequences: List<Seq>, sourceFile: File? = null) {
         workspace.showAlignment(sequences, sourceFile)
     }
+
+    fun showGel(layout: org.instagene.core.analysis.GelLayoutFile) = workspace.showGel(layout)
 
     /** Starts a Sanger-verification view from ABI/SCF reads already parsed by the shared file route. */
     fun showSangerVerification(records: List<ChromatogramRecord>, sourceFiles: List<File>) {

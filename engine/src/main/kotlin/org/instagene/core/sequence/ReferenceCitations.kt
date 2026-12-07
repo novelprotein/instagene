@@ -6,11 +6,18 @@ object ReferenceCitations {
     private const val CITATION = "citation"
     private val headerNumber = Regex("""^(?:\[([0-9]+)]|([0-9]+)(?=\s|$))""")
     private val qualifierNumber = Regex("""^(?:\[([0-9]+)]|([0-9]+))$""")
+    private val genBankSuffix =
+        Regex("""\s*\((?:bases|residues)\s+(\d+\s+to\s+\d+(?:\s*;\s*\d+\s+to\s+\d+)*)\)\s*$""", RegexOption.IGNORE_CASE)
+    private val genBankPair = Regex("""(\d+)\s+to\s+(\d+)""", RegexOption.IGNORE_CASE)
+    private val emblPair = Regex("""(\d+)\s*-\s*(\d+)""")
 
     data class Entry(val number: Int, val reference: SequenceReference, val citationText: String, val ambiguous: Boolean)
 
     fun entries(seq: Seq): List<Entry> {
-        val references = seq.recordMetadata.references
+        val references = seq.recordMetadata.references.map { reference ->
+            if (reference.citedRanges.isNotEmpty()) reference
+            else reference.copy(citedRanges = parseGenBankRanges(reference.reference).filter { it.end <= seq.length })
+        }
         val numbers = references.map { number(it.reference, headerNumber) }
         val duplicates = numbers.filterNotNull().groupingBy { it }.eachCount()
         var last = highestNumber(seq)
@@ -57,6 +64,74 @@ object ReferenceCitations {
         if (entry.ambiguous) emptySet() else seq.features.indices
             .filterTo(linkedSetOf()) { entry.number in citationNumbers(seq.features[it]) }
 
+    fun relatedFeatures(seq: Seq, entry: Entry): Set<Int> = citedFeatures(seq, entry) +
+            seq.features.indices.filter { index ->
+                seq.features[index].locationSegments.any { segment ->
+                    entry.reference.citedRanges.any { it.start < segment.end && segment.start < it.end }
+                }
+            }
+
+    fun addCitedRanges(seq: Seq, number: Int, ranges: List<CitedRange>): Seq {
+        require(ranges.all { it.end <= seq.length })
+        val prepared = materialize(seq)
+        if (entries(prepared).singleOrNull { it.number == number && !it.ambiguous } == null) return seq
+        return prepared.withRecordMetadata {
+            copy(references = references.map {
+                if (importedNumber(it) == number) it.copy(citedRanges = normalize(it.citedRanges + ranges)) else it
+            })
+        }
+    }
+
+    internal fun rangeOrNull(start: Int, end: Int): CitedRange? =
+        if (start >= 0 && end > start) CitedRange(start, end) else null
+
+    internal fun remapRanges(
+        metadata: SequenceRecordMetadata,
+        transform: (CitedRange) -> List<CitedRange>
+    ): SequenceRecordMetadata {
+        if (metadata.references.none { it.citedRanges.isNotEmpty() }) return metadata
+        return metadata.copy(references = metadata.references.map {
+            if (it.citedRanges.isEmpty()) it
+            else it.copy(
+                reference = genBankSuffix.replace(it.reference, ""),
+                citedRanges = normalize(it.citedRanges.flatMap(transform))
+            )
+        })
+    }
+
+    internal fun parseGenBankRanges(header: String): List<CitedRange> =
+        genBankSuffix.find(header)?.groupValues?.get(1)?.split(';')?.let { parsePairs(it, genBankPair) }.orEmpty()
+
+    internal fun parseEmblRanges(text: String): List<CitedRange> = parsePairs(text.split(',', ';'), emblPair)
+
+    private fun parsePairs(parts: List<String>, pattern: Regex): List<CitedRange> =
+        normalize(parts.map { part ->
+            val match = pattern.matchEntire(part.trim()) ?: return emptyList()
+            val start = match.groupValues[1].toIntOrNull() ?: return emptyList()
+            val end = match.groupValues[2].toIntOrNull() ?: return emptyList()
+            rangeOrNull(start - 1, end) ?: return emptyList()
+        })
+
+    internal fun genBankHeader(reference: SequenceReference, kind: SeqKind): String {
+        if (reference.citedRanges.isEmpty()) return reference.reference
+        val existingRanges = parseGenBankRanges(reference.reference)
+        if (existingRanges == normalize(reference.citedRanges)) return reference.reference
+        return genBankSuffix.replace(reference.reference, "").trimEnd() +
+                " (${if (kind == SeqKind.PROTEIN) "residues" else "bases"} " +
+                reference.citedRanges.joinToString("; ") { "${it.start + 1} to ${it.end}" } + ")"
+    }
+
+    internal fun normalize(ranges: List<CitedRange>): List<CitedRange> {
+        val merged = mutableListOf<CitedRange>()
+        for (range in ranges.sortedBy { it.start }) {
+            val previous = merged.lastOrNull()
+            if (previous != null && range.start <= previous.end) {
+                merged[merged.lastIndex] = CitedRange(previous.start, maxOf(previous.end, range.end))
+            } else merged += range
+        }
+        return merged
+    }
+
     fun setCitedFeatures(seq: Seq, number: Int, rows: Set<Int>): Seq {
         val entry = entries(seq).singleOrNull { it.number == number } ?: return seq
         if (entry.ambiguous) return seq
@@ -76,7 +151,7 @@ object ReferenceCitations {
 
     fun citationText(reference: SequenceReference): String =
         if (number(reference.reference, headerNumber) == null) reference.reference.trim()
-        else headerNumber.replaceFirst(reference.reference.trim(), "").trim()
+        else headerNumber.replaceFirst(genBankSuffix.replace(reference.reference.trim(), ""), "").trim()
 
     fun importedNumber(reference: SequenceReference): Int? = number(reference.reference, headerNumber)
 

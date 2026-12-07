@@ -2,10 +2,14 @@ package org.instagene.app.gui.file
 
 import org.instagene.core.alignment.ChromatogramReader
 import org.instagene.core.alignment.ChromatogramRecord
+import org.instagene.core.io.GenBank
 import org.instagene.core.io.SeqIO
+import org.instagene.core.io.SnapGeneImport
 import org.instagene.core.sequence.Seq
 import org.instagene.core.sequence.SequenceIdentity
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 
 /**
  * A parsed file ready to be applied by the Swing UI.
@@ -18,8 +22,11 @@ sealed interface OpenedFile {
     val file: File
 
     data class Sequence(override val file: File, val sequence: Seq) : OpenedFile
+    data class SequenceRecords(override val file: File, val records: List<Seq>) : OpenedFile
+    data class ImportedSequence(override val file: File, val sequence: Seq, val warnings: List<String>) : OpenedFile
     data class Alignment(override val file: File, val sequences: List<Seq>) : OpenedFile
     data class Chromatogram(override val file: File, val record: ChromatogramRecord) : OpenedFile
+    data class Gel(override val file: File, val layout: org.instagene.core.analysis.GelLayoutFile) : OpenedFile
     data class Text(override val file: File, val text: String) : OpenedFile
     data class Project(override val file: File) : OpenedFile
     data class System(override val file: File) : OpenedFile
@@ -44,10 +51,72 @@ data class FileOpenBatch(
  */
 object FileOpenService {
 
+    /** Publishes a complete copy without overwriting any existing directory entry. */
+    fun writeGenBankCopy(sequence: Seq, destination: Path) {
+        val path = destination.toAbsolutePath().normalize()
+        val pending = Files.createTempFile(path.parent, ".instagene-convert-", ".tmp")
+        try {
+            Files.writeString(pending, GenBank.write(sequence))
+            Files.move(pending, path)
+        } finally {
+            Files.deleteIfExists(pending)
+        }
+    }
+
+    fun sequenceRecords(opened: OpenedFile): List<Seq> = when (opened) {
+        is OpenedFile.Sequence -> listOf(opened.sequence)
+        is OpenedFile.SequenceRecords -> opened.records
+        is OpenedFile.ImportedSequence -> listOf(opened.sequence)
+        else -> emptyList()
+    }
+
+    fun locateRecord(
+        opened: OpenedFile, index: Int, name: String,
+        fingerprint: String? = null, sourceSha256: String? = null,
+    ): IndexedValue<Seq>? {
+        val records = sequenceRecords(opened)
+        val named = records.withIndex().filter { it.value.name == name }
+        if (fingerprint == null) return named.singleOrNull()
+        val original = records.getOrNull(index)
+        if (sourceSha256 != null && original?.metadata?.get("SOURCE_SHA256") == sourceSha256 &&
+            original.name == name && SequenceIdentity.recordFingerprint(original) == fingerprint
+        ) {
+            return IndexedValue(index, original)
+        }
+        return named.singleOrNull { SequenceIdentity.recordFingerprint(it.value) == fingerprint }
+    }
+
     fun load(file: File): OpenedFile {
         require(file.exists()) { "'${file.path}' no longer exists." }
+        if (file.isFile && file.name.endsWith(".instagenegel.json", true)) {
+            return OpenedFile.Gel(file, org.instagene.core.analysis.GelLayoutFile.decode(file.readText()))
+        }
+        if (file.isFile && file.extension.equals("dna", ignoreCase = true)) {
+            val imported = try {
+                SnapGeneImport.read(file)
+            } catch (error: Exception) {
+                val detail = error.message ?: "Invalid or truncated SnapGene data."
+                throw IllegalArgumentException(
+                    "$detail Export the record as GenBank from SnapGene if import fails.",
+                    error
+                )
+            }
+            return OpenedFile.ImportedSequence(
+                file,
+                SequenceIdentity.withSourceFile(imported.sequence, file),
+                imported.warnings
+            )
+        }
         return when (FileTypes.classify(file)) {
-            FileType.SEQUENCE -> OpenedFile.Sequence(file, SequenceIdentity.withSourceFile(SeqIO.read(file), file))
+            FileType.SEQUENCE -> {
+                val sequences = SeqIO.readAll(file)
+                require(sequences.isNotEmpty()) { "No sequence found in ${file.name}" }
+                val checksum = SequenceIdentity.sourceSha256(file)
+                val records =
+                    sequences.map { SequenceIdentity.withSourceFile(GenBank.joinParsedAnnotations(it), file, checksum) }
+                if (records.size == 1) OpenedFile.Sequence(file, records.single())
+                else OpenedFile.SequenceRecords(file, records)
+            }
             FileType.ALIGNMENT -> {
                 val sequences = runCatching { SeqIO.readAll(file).map { SequenceIdentity.withSourceFile(it, file) } }
                     .getOrElse { error ->
@@ -76,6 +145,7 @@ object FileOpenService {
             FileType.UNKNOWN -> throw IllegalArgumentException(unsupportedMessage(file))
         }
     }
+
 
     /**
      * Opens each distinct existing path independently. One malformed file must
@@ -110,7 +180,7 @@ object FileOpenService {
         } else {
             append(" Supported sequence inputs include FASTA, GenBank/ApE, GFF3, EMBL/ENA, Swiss-Prot, and Clustal/Stockholm/PHYLIP alignments.")
             if (file.extension.equals("dna", ignoreCase = true)) {
-                append(" SnapGene .dna import is intentionally deferred pending a license and format review. Export the record as GenBank from SnapGene, or use an independently approved converter that emits GenBank.")
+                append(" Try opening this as a SnapGene DNA file. If import fails, export the record as GenBank from SnapGene.")
             }
             append(" For proprietary or legacy formats, configure a converter that emits FASTA, GenBank, EMBL, or GFF3.")
         }
