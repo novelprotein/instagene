@@ -783,6 +783,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../desktop-parity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Desktop Parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../workflows/" class="md-nav__link">
         
   
@@ -1311,14 +1338,20 @@ Imported record comments and citations are kept as source fields; application
 provenance is stored separately under namespaced <code>IG_*</code> metadata.
 Scientific references can retain PubMed/NCBI identifiers or source links;
 <strong>Resolve NCBI</strong> fills in citation details without discarding the raw link.
+Statistics appear before References so the most useful sequence summary is
+visible first. Reference actions are grouped by editing, linking, and lookup; <strong>Select in Features</strong> selects every
+feature linked by a citation qualifier or
+cited coordinate range, while <strong>Reveal in Sequence</strong> opens the first linked
+feature.
 Original author and reference fields are preserved for bundled source records;
 new or imported records are not assigned an author without provenance. Unknown
 Dam, Dcm, or CpG state is shown explicitly and leaves potential
 restriction sites visible with an uncertainty note. The right column also
 shows base composition, GC/Tm/molecular weight, skews, ambiguity, homopolymer,
 complexity, entropy, diversity, di-/trinucleotide counts, and annotation counts.
-Use <strong>Copy</strong> and <strong>Apply</strong> beside CD-SEGUID to copy or persist the identity,
-then save the document when edits should be retained.</p>
+Use <strong>Copy</strong> beside CD-SEGUID to copy the current identity; metadata edits are
+committed automatically when their fields lose focus or when the document is
+saved.</p>
 <p>Archive/submission choices include EST, PAT, STS, GSS, HTG, HTC, ENV, WGS,
 TSA, TLS, TPA, and CON. <code>Contig or assembly record (CON)</code> describes an
 assembly record and may contain assembly information without sequence bases;
@@ -1328,7 +1361,8 @@ for the source terminology.</p>
 <h3 id="map">Map<a class="headerlink" href="#map" title="Permanent link">&para;</a></h3>
 <p><img alt="Map tab showing a circular annotated plasmid" src="../screenshots/map.png" /></p>
 <p>Map displays circular or linear sequence features overlay in sections over the sequence.
-For circular plasmids, use the controls to show feature labels, choose whether
+The map follows the sequence topology; change topology in the sequence properties,
+not in the map. For circular plasmids, use the controls to show feature labels, choose whether
 all or only visible annotations receive labels, and show restriction sites.
 Labels fall back from the feature name to <code>label</code>, <code>gene</code>, and feature type
 qualifiers when a name is not present. Select a feature or map region and the
@@ -1341,6 +1375,14 @@ labels reflow with the zoomed map, adjust as the viewport scrolls, and fade at
 viewport edges to keep callouts attached and readable without changing sequence
 coordinates or export dimensions.</p>
 <h3 id="sequence">Sequence<a class="headerlink" href="#sequence" title="Permanent link">&para;</a></h3>
+<p>Use the single <strong>Split View</strong> toggle beside the Arrangement selector in the
+split-workspace header, or the checkable <strong>View → Split View</strong> command, to work
+with the map and sequence together. Split View is a workspace toggle rather
+than a separate tab. Choose <strong>Side by side</strong> or <strong>Stacked</strong> and drag the divider
+to allocate space. Sequence selections can be cited directly from the context
+menu, either with an existing reference or a newly entered one.
+Use <strong>Rotation</strong> on a circular map to rotate its on-screen view while keeping
+the sequence origin and coordinates.</p>
 <p><img alt="Sequence tab showing colored bases and feature tracks" src="../screenshots/seq.png" /></p>
 <p>Sequence is the direct nucleic base editor. It displays nucleotide or protein text with
 features highlighted and researcher-facing coordinates. Type valid residues to
@@ -1373,6 +1415,18 @@ contains them. The report distinguishes substitutions, low-quality calls,
 insertions, deletions, and uncovered reference bases. Unreadable files are
 summarized without discarding valid reads; export the completed verification as
 Markdown or JSON.</p>
+<p>Use <strong>Chromatogram</strong> to inspect the signal and base calls of a single trace.
+Use <strong>Center on call</strong> to move through the signal plot. <strong>Print trace</strong>
+prints the current plot, including to an operating-system PDF printer. <strong>Correct call</strong> overlays a substitution. Undo it
+with <strong>Undo correction</strong>,
+or save and reopen the correction file alongside the original trace.
+Use <strong>Sanger Alignment</strong> to verify reads against a reference document.
+Use <strong>Sanger Contigs</strong> to assemble local trace or FASTA reads with optional
+CAP3 on your PATH and open a contig as a separate document.
+Use <strong>Alignment</strong> for pairwise and multiple sequence alignments and to export
+FASTA, Clustal, Stockholm, PHYLIP, SVG, or PNG. For an optional external
+aligner, configure its executable in Preferences or select the built-in
+algorithm.</p>
 <p>The <strong>NCBI / BLAST</strong> workspace makes remote actions explicit. Its <strong>Result
 cache</strong> control starts at <strong>Network only</strong> and does not write responses until a
 researcher selects a cache mode. The other choices reuse a local,
@@ -1381,6 +1435,13 @@ or work cache-only. When a GenBank record is opened, its Info metadata records
 the request, response SHA-256, retrieval time, and whether the result came from
 the network or cache. BLAST jobs remain live, remote requests and are not
 silently replayed from a response cache.</p>
+<p>In <strong>Gel</strong>, use <strong>Save gel</strong> to keep the completed lane and band layout with
+its simulation settings. <strong>Open gel</strong> restores the result and settings.
+Add a lane from the current document, move or remove selected lanes, and
+apply changed gel settings to the layout before saving.</p>
+<p>Use <strong>UniProt</strong> to import a protein by accession. The workspace tries
+UniProtKB first and checks UniParc when the accession is missing. The
+imported protein retains the source database and accession.</p>
 <h3 id="features">Features<a class="headerlink" href="#features" title="Permanent link">&para;</a></h3>
 <p><img alt="Features tab showing annotated regions" src="../screenshots/features.png" /></p>
 <p>Features is the annotation table. It shows name, type, start, end, strand,
@@ -1421,12 +1482,29 @@ reaction conditions separately.</p>
 copy it, edit it, delete it, open it as a sequence, or jump to its source
 annotation when a source record is available. The library is user preference-backed,
 so keep project-specific records and reusable lab assets organized intentionally.</p>
+<p>Open <strong>Primer Catalog</strong> in Library to label saved primers, find entries by
+label, name, or sequence, and transfer primers between installations. CSV
+and TSV import accept headers with <code>name</code> and <code>sequence</code> columns. You can
+also import supported primer annotations from a SnapGene <code>.dna</code> file. The
+preview lets you select valid rows and identifies invalid and duplicate rows. A catalog export
+also preserves labels, descriptions, molecule kind, and source context.
+Import adds distinct primers to the current library.
+Choose the InstaGene JSON format to exchange the catalog between
+installations. Use <strong>Filter by label</strong> to find primers with an exact label.</p>
 <h3 id="history">History<a class="headerlink" href="#history" title="Permanent link">&para;</a></h3>
 <p><img alt="History tab showing recorded document and project changes" src="../screenshots/history.png" /></p>
 <p>History records opened and closed documents, project operations, edits, and
 important molecule changes. Use it to understand how a record reached its
 current state and to support reproducibility. History is an audit aid, not a
 replacement for version control or a laboratory notebook.</p>
+<p>Use <strong>Checkpoints</strong> to browse restorable edits and open one as a new document. <strong>Export history</strong> saves available
+checkpoints and their chronological
+relationships. A generic ELN/LIMS ZIP also includes available checkpoints for
+the active project file. Use <strong>Open history</strong> to browse a shared JSON or ZIP.
+For a new ZIP handoff, <strong>Open shared sequence</strong> loads the included sequence
+into its own tab while the checkpoint browser stays open. Select a
+checkpoint in the history tree to see its parent and snapshot details. <strong>Print history</strong>
+prints the filtered history table.</p>
 <h2 id="menus-and-common-actions">Menus and common actions<a class="headerlink" href="#menus-and-common-actions" title="Permanent link">&para;</a></h2>
 <h3 id="file">File<a class="headerlink" href="#file" title="Permanent link">&para;</a></h3>
 <ul>
@@ -1440,16 +1518,22 @@ replacement for version control or a laboratory notebook.</p>
 <h3 id="edit-and-view">Edit and View<a class="headerlink" href="#edit-and-view" title="Permanent link">&para;</a></h3>
 <p>Edit provides undo, redo, clipboard operations, selection, and sequence edits.
 View provides zoom, panel navigation, the file browser, and theme controls.
+Use <strong>Print Sequence View</strong> to print the current sequence visualization.
 The platform menu shortcut is Ctrl on Windows/Linux and Command on macOS.</p>
 <h3 id="project">Project<a class="headerlink" href="#project" title="Permanent link">&para;</a></h3>
 <p>Projects keep a folder of sequence and supporting files together. The project
 browser can open files in tabs, search project content, manage collections, and
-run supported batch operations. Project manifests and edit history are stored
-inside the project folder; keep them with the project when moving it between
-machines. <strong>Reload Project from Disk</strong> refreshes clean externally changed tabs,
-preserves dirty buffers as local conflicts, keeps missing-file tabs available,
-and can open newly declared supported manifest files. It does not silently
-close work or overwrite an unsaved edit.</p>
+run supported batch operations. Project search groups matches and lets you
+filter by result type, file type, and topology. Searches include sequence
+annotations, project history, alignment rows, and gel lanes or band sizes.
+Double-click a result to open its record and reveal the
+match. <strong>Project → Map Overview</strong> displays several maps from selected files and
+opens the chosen record. Project manifests and edit history travel with the
+project folder. <strong>Reload Project from Disk</strong> refreshes clean tabs, preserves
+dirty buffers as local conflicts, keeps tabs whose source is unavailable, and
+can open newly declared manifest files. Detached records retain their
+selection when the original record can be identified after reordering.
+When the saved record is unavailable or ambiguous, reopen the source to select it.</p>
 <p>With a sequence tab active, <strong>Project → ELN / Lab Notebook</strong> copies a Markdown
 summary or exports individual sequence, primer CSV, map SVG, and report
 attachments. <strong>Export Generic ELN/LIMS Bundle</strong> writes a local vendor-neutral

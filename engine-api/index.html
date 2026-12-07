@@ -476,6 +476,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../desktop-parity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Desktop Parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../workflows/" class="md-nav__link">
         
   
@@ -1006,8 +1033,9 @@ chromatograms. It can read records and write native formats through
 <p>Use <code>preferredSaveFormat(seq)</code> when preserving annotations, topology, primers,
 or molecule properties. Legacy proprietary format support is converter-backed:
 register a command containing <code>{in}</code> and ensure that it emits FASTA, GenBank,
-EMBL, or GFF3. Direct SnapGene <code>.dna</code> import is intentionally deferred pending
-legal and format review; export a supported GenBank record before loading it.</p>
+EMBL, or GFF3. The desktop's read-only SnapGene import uses
+<code>SnapGeneImport.read(file)</code>, which returns a sequence and notices for
+unsupported metadata.</p>
 <h2 id="analysis-and-design">Analysis and design<a class="headerlink" href="#analysis-and-design" title="Permanent link">&para;</a></h2>
 <p>The main engine services include:</p>
 <table>

@@ -526,10 +526,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#deliberately-deferred-direct-formats" class="md-nav__link">
+  <a href="#snapgene-dna-import" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Deliberately deferred direct formats
+        SnapGene DNA import
       
     </span>
   </a>
@@ -570,6 +570,33 @@
     
   
     Migration and Exchange
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../desktop-parity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Desktop Parity
   
 
     
@@ -815,10 +842,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#deliberately-deferred-direct-formats" class="md-nav__link">
+  <a href="#snapgene-dna-import" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Deliberately deferred direct formats
+        SnapGene DNA import
       
     </span>
   </a>
@@ -951,6 +978,13 @@ Keep an original copy and review a converted record before using it.</p>
 <td style="text-align: right;">No</td>
 <td>Imported for chromatogram/Sanger workflows; not exported by InstaGene.</td>
 </tr>
+<tr>
+<td>SnapGene DNA</td>
+<td><code>.dna</code></td>
+<td style="text-align: right;">Desktop import</td>
+<td style="text-align: right;">No</td>
+<td>Imports sequence, topology, supported features and primer sites, and descriptive notes. Save the imported record separately as GenBank.</td>
+</tr>
 </tbody>
 </table>
 <h2 id="interoperability-contract">Interoperability contract<a class="headerlink" href="#interoperability-contract" title="Permanent link">&para;</a></h2>
@@ -981,7 +1015,7 @@ workflows can distinguish safe exchange from lossy conversion:</p>
 <tr>
 <td>Converter-only / deferred</td>
 <td>The format is not natively supported by InstaGene and must be exported through a reviewed converter or a documented import route.</td>
-<td>SnapGene <code>.dna</code>, some vendor-specific or legacy formats</td>
+<td>Some vendor-specific or legacy formats</td>
 <td>Treat as a migration path, not as native compatibility.</td>
 </tr>
 </tbody>
@@ -1000,9 +1034,12 @@ annotation retention, and provenance are understood. When a conversion drops
 annotation state, topology, record metadata, or molecule chemistry, the UI
 should make that loss explicit instead of silently accepting it. The desktop
 save flow warns before exporting a metadata-rich record to FASTA or GFF3.</p>
-<p><code>SeqIO.read(file)</code> returns the first record of a multi-record sequence or
-alignment file. Use <code>SeqIO.readAll(file)</code> or the alignment tools when all rows
-are required.</p>
+<p><code>SeqIO.read(file)</code> returns the first record. Use <code>SeqIO.readAll(file)</code> to
+read every record. In the desktop app, opening a multi-record sequence file
+offers <strong>Open Selected</strong>, <strong>Open All</strong>, and <strong>Convert Selected</strong>. Conversion
+previews the GenBank destination paths and checks for collisions. Each opened record stays in its
+own tab with its source recorded in metadata. Use <strong>Save As</strong> to save that
+record separately. Explicit alignment files open in the alignment viewer.</p>
 <h2 id="desktop-routing-and-file-associations">Desktop routing and file associations<a class="headerlink" href="#desktop-routing-and-file-associations" title="Permanent link">&para;</a></h2>
 <p>The desktop open dialog routes native sequence, alignment, chromatogram, text,
 image, PDF, and project files through one flow. Text can open in the in-app
@@ -1023,11 +1060,12 @@ variable or desktop setting. Its command must include <code>{in}</code> and emit
 GenBank, EMBL, or GFF3 to <code>{out}</code> or standard output. The converter is a
 separate dependency: inspect its license, version, command line, and output
 before treating the converted record as equivalent to the source.</p>
-<h2 id="deliberately-deferred-direct-formats">Deliberately deferred direct formats<a class="headerlink" href="#deliberately-deferred-direct-formats" title="Permanent link">&para;</a></h2>
-<p>SnapGene <code>.dna</code> is not a built-in or converter-listed direct import target.
-Until its format and legal terms have been reviewed, use SnapGene’s own export
-to GenBank and open the resulting <code>.gb</code>/<code>.gbk</code> file. This documented conversion
-path is different from claiming native SnapGene compatibility.</p>
+<h2 id="snapgene-dna-import">SnapGene DNA import<a class="headerlink" href="#snapgene-dna-import" title="Permanent link">&para;</a></h2>
+<p>The desktop importer opens supported SnapGene DNA records as detached documents.
+It reports skipped packets, unsupported primer sites, and notes fields that
+could not be represented. For
+unsupported content or a file that fails to import, use SnapGene's own GenBank
+export and verify the migrated annotations.</p>
 <h2 id="choosing-a-working-format">Choosing a working format<a class="headerlink" href="#choosing-a-working-format" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Use <strong>GenBank</strong> for annotated plasmids, circular topology, primers, procedure
