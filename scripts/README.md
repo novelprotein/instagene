@@ -13,7 +13,8 @@ unchanged; the Python runner selects the correct wrapper for the operating syste
 | `python scripts/package.py TYPE` | Build DEB, RPM, MSI, DMG, or APP_IMAGE on its native host. |
 | `python scripts/gradle.py TASK...` | Run other Gradle tasks through the script layer. |
 | `python scripts/check-build.py` | Fresh full Python/JVM tests, then the complete build. |
-| `python scripts/check-ci.py` | Full build gate, strict docs, and supported distribution checks. |
+| `python scripts/check-ci.py` | Full build gate, strict docs, and supported distribution checks against the working tree. |
+| `python scripts/check-staged-ci.py` | Run the full build gate against the exact staged tree in a temporary checkout. |
 | `python scripts/check-docs.py` | Strict MkDocs build using `docs/requirements.txt`. |
 | `python scripts/check-distributions.py` | Verify JAR, CLI ZIP, associations, and canonical logo formats; Linux also checks DEB/app-image. |
 | `python scripts/install-hooks.py` | Enable hooks and save this Python interpreter for IDE commits. |
@@ -40,10 +41,13 @@ python -m pip install -r docs/requirements.txt
 python scripts/install-hooks.py
 ```
 
-Normal commits require fully staged tracked changes. Missing prerequisites,
-failed checks, and changes to tracked files or the staged snapshot during checks
-block the commit. The hook has no merge, cherry-pick, or revert exceptions. Git's
-explicit `--no-verify` bypass remains available. Checks do not install dependencies.
+Normal commits require fully staged tracked changes. The pre-commit hook archives
+the exact staged tree into a temporary Git checkout before running the full gate,
+so untracked files cannot make a commit appear valid and Git-derived versioning
+works with Gradle's configuration cache. Missing prerequisites, failed checks,
+and changes to tracked files or the staged snapshot during checks block the
+commit. The hook has no merge, cherry-pick, or revert exceptions. Git's explicit
+`--no-verify` bypass remains available. Checks do not install dependencies.
 Native Windows/macOS installer behavior remains covered by platform CI; opt-in
 performance and memory tests keep their normal exclusions.
 

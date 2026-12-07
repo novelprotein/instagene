@@ -10,7 +10,7 @@ def pre_commit():
     require_staged()
     tree = git("write-tree", capture=True).stdout.strip()
     try:
-        script("check-ci")
+        script("check-staged-ci")
     except Exception:
         print("Commit blocked: local checks failed.")
         raise
